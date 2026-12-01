@@ -18,7 +18,7 @@ const registerDevice = async (req, res) => {
     const platform = String(req.body?.platform || "").trim().toLowerCase();
     const role = String(user?.rol || "").trim().toLowerCase();
 
-    if (!user || !token || token.length > 4096) {
+    if (!user?._id || !token || token.length > 4096) {
       return res.status(400).json({ msg: "El token FCM es obligatorio y válido" });
     }
     if (!VALID_PLATFORMS.has(platform) || !VALID_ROLES.has(role)) {
@@ -40,7 +40,9 @@ const registerDevice = async (req, res) => {
     );
     return res.status(204).send();
   } catch (error) {
-    console.error("Error registrando dispositivo FCM:", error);
+    console.error("Error registrando dispositivo FCM:", {
+      code: String(error?.code || error?.name || "unknown"),
+    });
     return res.status(500).json({ msg: "No se pudo registrar el dispositivo" });
   }
 };
@@ -49,16 +51,22 @@ const deactivateDevice = async (req, res) => {
   try {
     const user = req.user || req.donanteHeader;
     const token = String(req.body?.token || "").trim();
-    if (!user || !token) {
+    const role = String(user?.rol || "").trim().toLowerCase();
+    if (!user?._id || !token || token.length > 4096) {
       return res.status(400).json({ msg: "El token FCM es obligatorio" });
     }
+    if (!VALID_ROLES.has(role)) {
+      return res.status(400).json({ msg: "Rol inválido" });
+    }
     await FcmDevice.updateOne(
-      { token, userId: user._id },
+      { token, userId: user._id, role },
       { $set: { active: false, lastSeenAt: new Date() } }
     );
     return res.status(204).send();
   } catch (error) {
-    console.error("Error desactivando dispositivo FCM:", error);
+    console.error("Error desactivando dispositivo FCM:", {
+      code: String(error?.code || error?.name || "unknown"),
+    });
     return res.status(500).json({ msg: "No se pudo desactivar el dispositivo" });
   }
 };
