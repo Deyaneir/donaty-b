@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Admin from "../src/models/Admin.js";
+import FcmDevice from "../src/models/FcmDevice.js";
+import NotificationEvent from "../src/models/NotificationEvent.js";
 import Recolector from "../src/models/Recolector.js";
 import CollectorLocation from "../src/models/CollectorLocation.js";
 import CollectorLocationSimulation from "../src/models/CollectorLocationSimulation.js";
@@ -149,6 +152,85 @@ test("rejects out-of-range coordinates before writing", async () => {
     assert.equal(updateCalled, false);
   } finally {
     restore();
+  }
+});
+
+test("notifies admins once when a collector transitions outside campus", async () => {
+  process.env.NODE_ENV = "production";
+  const collector = {
+    status: true,
+    nombre: "Ana",
+    apellido: "Pérez",
+    ubicacionGps: {
+      estadoGeografico: "dentro",
+      capturadoEn: new Date(Date.now() - 1000),
+    },
+  };
+  const restore = stubCollector(collector);
+  const originals = {
+    adminFind: Admin.find,
+    notificationFindOneAndUpdate: NotificationEvent.findOneAndUpdate,
+    notificationUpdateMany: NotificationEvent.updateMany,
+    deviceFind: FcmDevice.find,
+  };
+  const savedNotifications = [];
+  Admin.find = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [{ _id: "507f191e810c19729de860aa" }],
+  });
+  NotificationEvent.findOneAndUpdate = async (filter, update) => {
+    savedNotifications.push({ filter, values: update.$setOnInsert });
+    return { _id: `notification-${savedNotifications.length}` };
+  };
+  NotificationEvent.updateMany = async () => ({ acknowledged: true });
+  FcmDevice.find = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [],
+  });
+  Recolector.updateOne = async (_filter, update) => {
+    collector.ubicacionGps = update.$set.ubicacionGps;
+    return { acknowledged: true, matchedCount: 1 };
+  };
+
+  try {
+    for (let index = 0; index < 2; index += 1) {
+      const response = responseStub();
+      await actualizarUbicacionRecolector(
+        {
+          user: { _id: collectorId },
+          body: {
+            latitud: -0.1807,
+            longitud: -78.4678,
+            precisionMetros: 8,
+            capturadoEn: new Date().toISOString(),
+          },
+        },
+        response
+      );
+      assert.equal(response.statusCode, 200);
+    }
+
+    assert.equal(savedNotifications.length, 1);
+    assert.equal(savedNotifications[0].values.type, "collector_geofence_exit");
+    assert.equal(
+      savedNotifications[0].values.title,
+      "Recolector fuera del campus"
+    );
+    assert.equal(savedNotifications[0].values.data.collectorName, "Ana Pérez");
+    assert.equal(savedNotifications[0].values.data.state, "fuera");
+  } finally {
+    restore();
+    Admin.find = originals.adminFind;
+    NotificationEvent.findOneAndUpdate =
+      originals.notificationFindOneAndUpdate;
+    NotificationEvent.updateMany = originals.notificationUpdateMany;
+    FcmDevice.find = originals.deviceFind;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
   }
 });
 

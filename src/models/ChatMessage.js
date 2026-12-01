@@ -11,6 +11,8 @@ const chatMessageSchema = new Schema(
     senderEmail: { type: String, default: "", trim: true },
     text: { type: String, required: true, trim: true },
     idempotencyKey: { type: String, default: "", trim: true, index: true },
+    deliveredAt: { type: Date, default: null },
+    readAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

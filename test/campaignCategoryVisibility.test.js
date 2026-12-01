@@ -124,6 +124,7 @@ test("campaign category listing falls back to categories created in the campaign
 test("campaign listing serializes names for assigned active categories", async () => {
   const originalFind = Campana.find;
   let populateOptions;
+  let campaignFilter;
   const campaign = {
     activa: true,
     estado: "activa",
@@ -138,13 +139,16 @@ test("campaign listing serializes names for assigned active categories", async (
       puntosRecoleccion: [],
     }),
   };
-  Campana.find = () => ({
+  Campana.find = (filter) => {
+    campaignFilter = filter;
+    return {
     populate(options) {
       populateOptions = options;
       return this;
     },
     sort: async () => [campaign],
-  });
+    };
+  };
 
   const response = {
     statusCode: null,
@@ -163,6 +167,12 @@ test("campaign listing serializes names for assigned active categories", async (
       { user: { rol: "donante" }, query: {} },
       response,
     );
+    assert.deepEqual(campaignFilter, {
+      $or: [
+        { activa: true },
+        { estado: { $in: ["finalizada", "cerrada"] } },
+      ],
+    });
     assert.deepEqual(populateOptions, {
       path: "categoriasPermitidas",
       match: {},

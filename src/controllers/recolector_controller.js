@@ -34,6 +34,7 @@ import CollectorLocationEvent from "../models/CollectorLocationEvent.js";
 import CollectorLocation from "../models/CollectorLocation.js";
 import CollectorLocationSimulation from "../models/CollectorLocationSimulation.js";
 import { publishCollectorLocationEvent } from "../services/domainEvents.js";
+import { notifyUsers } from "../services/firebase_notifications.js";
 import {
   selectLatestCollectorLocation,
   serializeCollectorLocation,
@@ -527,11 +528,13 @@ const actualizarUbicacionRecolector = async (req, res) => {
     }
 
     const collector = await Recolector.findById(user._id)
-      .select("status")
+      .select("status nombre apellido ubicacionGps")
       .lean();
     if (!collector || collector.status === false) {
       return res.status(403).json({ msg: "La cuenta de recolector no está activa" });
     }
+    const previousGeographicState =
+      collector.ubicacionGps?.estadoGeografico ?? null;
 
     if (automaticTracking && isCollectorLocationSimulatorEnabled()) {
       const activeSimulation = await CollectorLocationSimulation.findOne({
@@ -557,6 +560,8 @@ const actualizarUbicacionRecolector = async (req, res) => {
       insideGeofence,
     });
     const estadoGeografico = insideGeofence ? "dentro" : "fuera";
+    const collectorName =
+      `${collector.nombre || ""} ${collector.apellido || ""}`.trim();
     const updateResult = await Recolector.updateOne(
       { _id: user._id, status: { $ne: false } },
       {
@@ -595,6 +600,44 @@ const actualizarUbicacionRecolector = async (req, res) => {
     });
     if (!locationRecord?._id) {
       throw new Error("MongoDB no confirmó el registro del historial GPS");
+    }
+
+    if (
+      state === "fuera"
+      && getCollectorGeofenceTransition(
+        previousGeographicState,
+        estadoGeografico
+      ) === "salida"
+    ) {
+      try {
+        const admins = await Admin.find({ status: true })
+          .select("_id")
+          .lean();
+        await notifyUsers({
+          eventKey: `collector-geofence-exit:${user._id}:${recibidoEn.getTime()}`,
+          recipients: admins.map((admin) => ({
+            userId: admin._id,
+            role: "admin",
+          })),
+          title: "Recolector fuera del campus",
+          body: `${collectorName || "Un recolector"} salió del área autorizada.`,
+          data: {
+            type: "collector_geofence_exit",
+            collectorId: String(user._id),
+            collectorName,
+            latitude,
+            longitude,
+            accuracyMeters: accuracy,
+            capturedAt: capturedAt?.toISOString() ?? "",
+            state: estadoGeografico,
+          },
+        });
+      } catch (error) {
+        console.error(
+          "No se pudo notificar a los administradores la salida del recolector:",
+          error.message || error
+        );
+      }
     }
 
     if (!automaticTracking) {

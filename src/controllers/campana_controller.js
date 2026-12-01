@@ -24,7 +24,6 @@ import { buildCurrentCollectorCampaignFilter } from "../utils/collectorHistory.j
 import { listDonatedCampaignIds } from "../utils/donorCampaignHistory.js";
 import {
   isCampaignAvailableNow,
-  isCampaignDateFinished,
   isCampaignDateRangeValid,
   isCampaignScheduleFinished,
   normalizeCampaignDate,
@@ -239,7 +238,7 @@ const resolveCampaignState = (campaign, now = new Date()) => {
   if (storedState === "borrador") return "borrador";
   if (
     (campaign?.activa === true || storedState === "desactivada")
-    && isCampaignDateFinished(campaign, now)
+    && isCampaignScheduleFinished(campaign, now)
   ) {
     return "finalizada";
   }
@@ -1196,6 +1195,7 @@ const listarCampanas = async (req, res) => {
           ? {
               $or: [
                 { activa: true },
+                { estado: { $in: ["finalizada", "cerrada"] } },
                 ...(donatedCampaignIds.length
                   ? [{ _id: { $in: donatedCampaignIds } }]
                   : []),

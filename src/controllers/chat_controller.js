@@ -18,7 +18,7 @@ const currentUser = (req) => req.user || req.donanteHeader;
 
 const rejectAccess = (res, access) => res.status(access.status).json({ msg: access.msg });
 
-const sendRoomMessage = async (user, roomId, text, idempotencyKey = "") => {
+const sendRoomMessage = async (user, roomId, text, idempotencyKey = "", io = null) => {
   if (isBlank(roomId) || isBlank(text)) {
     return { error: { status: 400, msg: "roomId y text son requeridos" } };
   }
@@ -57,6 +57,23 @@ const sendRoomMessage = async (user, roomId, text, idempotencyKey = "") => {
       userId: participant.userId,
       role: participant.role,
     }));
+  const recipientSockets = io
+    ? await Promise.all(recipients.map((recipient) =>
+        io.in(
+          `user:${String(recipient.role || "").toLowerCase()}:${String(recipient.userId)}`
+        ).fetchSockets()
+      ))
+    : [];
+  const recipientIsConnected = recipientSockets.some((sockets) => sockets.length > 0);
+  const deliveredAt = recipientIsConnected ? new Date() : null;
+  if (deliveredAt) {
+    await ChatMessage.updateOne(
+      { _id: message._id },
+      { $set: { deliveredAt } },
+      { timestamps: false }
+    );
+    message.deliveredAt = deliveredAt;
+  }
   void notifyUsers({
     eventKey: `message:${message._id}`,
     recipients,
@@ -194,6 +211,26 @@ const getRoomMessages = async (req, res) => {
     const access = await canAccessRoom(user, roomId, "read");
     if (!access.ok) return rejectAccess(res, access);
 
+    const now = new Date();
+    const unreadMessages = await ChatMessage.find({
+      room: String(roomId),
+      senderId: { $ne: user._id },
+      readAt: null,
+    }).select("_id");
+    const readMessageIds = unreadMessages.map((message) => String(message._id));
+    if (readMessageIds.length) {
+      await ChatMessage.updateMany(
+        { _id: { $in: unreadMessages.map((message) => message._id) } },
+        { $set: { deliveredAt: now, readAt: now } },
+        { timestamps: false }
+      );
+      await emitToAuthorizedRoom(
+        req.app.get("io"),
+        roomId,
+        "messagesRead",
+        { messageIds: readMessageIds, readAt: now }
+      );
+    }
     const items = await ChatMessage.find({ room: String(roomId) })
       .sort({ createdAt: -1 })
       .limit(limit);
@@ -228,7 +265,8 @@ const postRoomMessage = async (req, res) => {
       currentUser(req),
       req.params.roomId,
       req.body?.text,
-      idempotencyKey
+      idempotencyKey,
+      req.app.get("io")
     );
     if (result.error) return res.status(result.error.status).json({ msg: result.error.msg });
     await emitToAuthorizedRoom(req.app.get("io"), req.params.roomId, "message", result.message);

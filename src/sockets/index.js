@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import Donante from "../models/Donante.js";
 import Admin from "../models/Admin.js";
 import Recolector from "../models/Recolector.js";
+import ChatMessage from "../models/ChatMessage.js";
 import { canAccessRoom, emitToAuthorizedRoom } from "../utils/chatRoom.js";
 import { sendRoomMessage } from "../controllers/chat_controller.js";
 
@@ -91,6 +92,32 @@ const attachSocket = (server) => {
       }
     });
 
+    socket.on("markMessageRead", async ({ roomId, messageId } = {}) => {
+      try {
+        const access = await canAccessRoom(socket.data.user, roomId, "read");
+        if (!access.ok) return;
+        const now = new Date();
+        const message = await ChatMessage.findOneAndUpdate(
+          {
+            _id: messageId,
+            room: String(roomId),
+            senderId: { $ne: socket.data.user._id },
+            readAt: null,
+          },
+          { $set: { deliveredAt: now, readAt: now } },
+          { new: true, timestamps: false }
+        );
+        if (!message) return;
+        await emitToAuthorizedRoom(io, roomId, "messagesRead", {
+          messageIds: [String(message._id)],
+          readAt: now,
+        });
+      } catch (error) {
+        console.error("Socket markMessageRead error:", error);
+        socket.emit("error", { msg: "No se pudo actualizar la lectura del mensaje" });
+      }
+    });
+
     socket.on("leaveRoom", ({ roomId } = {}) => {
       if (!roomId) return;
       socket.leave(roomId);
@@ -116,7 +143,7 @@ const attachSocket = (server) => {
 
     socket.on("message", async ({ roomId, text } = {}) => {
       try {
-        const result = await sendRoomMessage(socket.data.user, roomId, text);
+        const result = await sendRoomMessage(socket.data.user, roomId, text, "", io);
         if (result.error) {
           return socket.emit("error", { msg: result.error.msg, code: result.error.status });
         }
