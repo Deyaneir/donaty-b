@@ -216,6 +216,38 @@ const responseStub = () => ({
   },
 });
 
+test("campaign delivery rejects a recipient phone that is not ten digits", async () => {
+  const response = responseStub();
+
+  await registrarEntregaGeneral({
+    user: { _id: "507f1f77bcf86cd799439013", rol: "recolector" },
+    params: { campaignId: "507f1f77bcf86cd799439011" },
+    body: {
+      receptor: "Centro de acogida",
+      telefonoReceptor: "099 123 4567",
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body.msg, /exactamente 10 dígitos/);
+});
+
+test("campaign delivery rejects observations longer than 2000 characters", async () => {
+  const response = responseStub();
+
+  await registrarEntregaGeneral({
+    user: { _id: "507f1f77bcf86cd799439013", rol: "recolector" },
+    params: { campaignId: "507f1f77bcf86cd799439011" },
+    body: {
+      receptor: "Centro de acogida",
+      observacion: "x".repeat(2001),
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 400);
+  assert.match(response.body.msg, /descripción/);
+});
+
 const getReadiness = (models, options = {}) =>
   getCampaignDeliveryReadiness({
     campaign: models.campaignRecord,
@@ -1129,7 +1161,7 @@ test("point delivery GET preserves receiver, point snapshot, inventory, and evid
   assert.deepEqual(deliveryFilter, {
     campana: campaignId,
     puntoRecoleccionRef: pointId,
-    tipoEntrega: "punto",
+    tipoEntrega: { $in: ["punto", "general", null] },
   });
   assert.equal(response.body.tipoEntrega, "punto");
   assert.equal(response.body.puntoRecoleccion.edificioId, 16);

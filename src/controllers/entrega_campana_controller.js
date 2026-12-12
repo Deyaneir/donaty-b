@@ -355,14 +355,17 @@ const registrarEntregaGeneral = async (req, res) => {
     const descripcionBienes = String(
       req.body?.descripcionBienes ?? observacion
     ).trim();
+    if (telefonoReceptor && !/^\d{10}$/.test(telefonoReceptor)) {
+      return res.status(400).json({
+        msg: "El teléfono de quien recibe debe tener exactamente 10 dígitos, sin espacios ni símbolos",
+      });
+    }
     if (
       nombresReceptor.length > 120
       || apellidosReceptor.length > 120
       || (Boolean(nombresReceptor) !== Boolean(apellidosReceptor))
       || recibeIdentificacion.length > 40
       || recibeInstitucion.length > 180
-      || telefonoReceptor.length > 20
-      || (telefonoReceptor && !/^\+?[0-9\s()-]{7,20}$/.test(telefonoReceptor))
       || cargoReceptor.length > 120
       || descripcionBienes.length > 2000
       || observacion.length > 2000

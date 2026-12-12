@@ -116,7 +116,7 @@ const entregaCampanaSchema = new Schema(
     apellidosReceptor: { type: String, default: "", trim: true, maxlength: 120 },
     recibeIdentificacion: { type: String, default: "", trim: true, maxlength: 40 },
     recibeInstitucion: { type: String, default: "", trim: true, maxlength: 180 },
-    telefonoReceptor: { type: String, default: "", trim: true, maxlength: 20 },
+    telefonoReceptor: { type: String, default: "", trim: true, maxlength: 10 },
     cargoReceptor: { type: String, default: "", trim: true, maxlength: 120 },
     observacion: { type: String, default: "", trim: true, maxlength: 2000 },
     descripcionBienes: { type: String, default: "", trim: true, maxlength: 10000 },
