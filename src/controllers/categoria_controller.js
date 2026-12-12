@@ -567,6 +567,38 @@ const actualizarCategoria = async (req, res) => {
     const providedFields = allowedFields.filter((field) => Object.hasOwn(body, field));
     if (!providedFields.length) return res.status(400).json({ msg: "Debes enviar al menos un campo" });
 
+    if (Object.hasOwn(body, "campos") || Object.hasOwn(body, "fields")) {
+      const requestedFields = normalizeFieldConfiguration(
+        body.campos ?? body.fields,
+      );
+      const currentFields = normalizeFieldConfiguration(
+        (categoria.campos || []).map((field) =>
+          field.toObject ? field.toObject() : field,
+        ),
+      );
+      if (JSON.stringify(requestedFields) !== JSON.stringify(currentFields)) {
+        const previousNames = [
+          categoria.nombre,
+          ...(categoria.nombresAnteriores || []),
+        ];
+        const donationFilter = {
+          $or: [
+            { categoriaRef: categoria._id },
+            {
+              categoriaRef: null,
+              categoria: { $in: previousNames },
+            },
+          ],
+          ...(categoria.campana ? { campana: categoria.campana } : {}),
+        };
+        if (await Donacion.exists(donationFilter)) {
+          return res.status(409).json({
+            msg: "No se pueden actualizar las preguntas porque la categoría ya tiene donaciones asociadas",
+          });
+        }
+      }
+    }
+
     if (Object.hasOwn(body, "nombre")) {
       if (typeof body.nombre !== "string") return res.status(400).json({ msg: "El nombre debe ser texto" });
       const nombre = body.nombre.trim();

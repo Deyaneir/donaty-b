@@ -10,6 +10,7 @@ const DONATION_STATUS_LABELS = {
   cancelada: "Cancelada",
   devolucion: "Devolución",
   devuelta: "Devuelta",
+  devuelto: "Devuelta",
 };
 
 const donationStatusLabel = (status) =>

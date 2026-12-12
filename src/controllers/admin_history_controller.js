@@ -22,6 +22,7 @@ const DONATION_STATES = [
   "cancelada",
   "devolucion",
   "devuelta",
+  "devuelto",
 ];
 const COLLECTED_STATES = ["recolectada", "clasificada", "en_entrega", "entregada"];
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -136,7 +137,11 @@ const makeDonationMatch = (filters, campaignIdsForPeriod = []) => {
     });
   }
   if (filters.type) match.tipo = filters.type;
-  if (filters.state) match.estado = filters.state;
+  if (filters.state) {
+    match.estado = ["devuelta", "devuelto"].includes(filters.state)
+      ? { $in: ["devuelta", "devuelto"] }
+      : filters.state;
+  }
   const date = {};
   if (filters.dateRange.from) date.$gte = filters.dateRange.from;
   if (filters.dateRange.to) date.$lte = filters.dateRange.to;
@@ -544,7 +549,18 @@ const findDonationDelivery = (donation, campaignDelivery) => {
         fechaEntrega: campaignDelivery.fechaEntrega,
         estado: campaignDelivery.estado,
         receptor: campaignDelivery.receptor,
+        nombresReceptor: campaignDelivery.nombresReceptor,
+        apellidosReceptor: campaignDelivery.apellidosReceptor,
+        recibeIdentificacion: campaignDelivery.recibeIdentificacion,
+        recibeInstitucion: campaignDelivery.recibeInstitucion,
+        telefonoReceptor: campaignDelivery.telefonoReceptor,
+        cargoReceptor: campaignDelivery.cargoReceptor,
         descripcionBienes: campaignDelivery.descripcionBienes,
+        entregadoPor: {
+          _id: campaignDelivery.recolectorPrincipal ?? null,
+          nombre: campaignDelivery.recolectorPrincipalNombre || null,
+          apellido: campaignDelivery.recolectorPrincipalApellido || null,
+        },
         evidencias: serializeDonationEvidenceUrls(
           campaignDelivery.evidencias || [],
           {

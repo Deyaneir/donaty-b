@@ -30,7 +30,10 @@ import {
   getCampaignDeliveryReadiness,
   isCampaignFinished,
 } from "../services/campaignDelivery.js";
-import { buildGeneralDeliveryFilter } from "../utils/campaignDeliveryScope.js";
+import {
+  buildGeneralDeliveryFilter,
+  buildPointDeliveryFilter,
+} from "../utils/campaignDeliveryScope.js";
 import {
   buildCampaignHistoryFilter,
   buildCollectorDonationFilter,
@@ -364,12 +367,35 @@ const listarPuntosDeCampana = async (req, res) => {
           ),
         }
       : campana;
-    return res.status(200).json(
-      buildPickupPointsResponse(collectorCampaign, {
-        includeAssignments: admin,
-        activeOnly: !admin,
-      })
-    );
+    const response = buildPickupPointsResponse(collectorCampaign, {
+      includeAssignments: admin,
+      activeOnly: !admin,
+    });
+    if (admin && response.puntos.length > 0) {
+      const pointIds = campana.puntosRecoleccion.map((point) => point._id);
+      const donationCounts = await Donacion.aggregate([
+        {
+          $match: {
+            campana: campana._id,
+            puntoRecoleccionRef: { $in: pointIds },
+          },
+        },
+        {
+          $group: {
+            _id: "$puntoRecoleccionRef",
+            total: { $sum: 1 },
+          },
+        },
+      ]);
+      const countsByPoint = new Map(
+        donationCounts.map((entry) => [String(entry._id), entry.total])
+      );
+      response.puntos = response.puntos.map((point) => ({
+        ...point,
+        donacionesAsignadas: countsByPoint.get(point.id) ?? 0,
+      }));
+    }
+    return res.status(200).json(response);
   } catch (error) {
     console.error("Error al consultar puntos de campaña:", error);
     return res.status(500).json({ msg: "Error al consultar los puntos de recolección" });
@@ -1055,6 +1081,23 @@ const actualizarPuntoRecoleccion = async (req, res) => {
     if (!campaign) return res.status(404).json({ msg: "La campaña no existe" });
     const currentPoint = campaign.puntosRecoleccion.id(pointId);
     if (!currentPoint) return res.status(404).json({ msg: "El punto no existe en esta campaña" });
+    const donationExists = await Donacion.exists({
+      campana: campaignId,
+      puntoRecoleccionRef: pointId,
+    });
+    if (donationExists) {
+      return res.status(409).json({
+        msg: "No se puede actualizar un punto asociado a una o más donaciones",
+      });
+    }
+    const deliveryExists = await EntregaCampana.exists(
+      buildPointDeliveryFilter(campaignId, pointId)
+    );
+    if (deliveryExists) {
+      return res.status(409).json({
+        msg: "No se puede actualizar un punto con una entrega registrada",
+      });
+    }
 
     const mergedInput = {
       ...currentPoint.toObject(),
@@ -1310,6 +1353,14 @@ const eliminarPuntoRecoleccion = async (req, res) => {
     if (donationExists) {
       return res.status(409).json({
         msg: "No se puede eliminar un punto asociado a una o más donaciones",
+      });
+    }
+    const deliveryExists = await EntregaCampana.exists(
+      buildPointDeliveryFilter(campaignId, pointId)
+    );
+    if (deliveryExists) {
+      return res.status(409).json({
+        msg: "No se puede eliminar un punto con una entrega registrada",
       });
     }
 

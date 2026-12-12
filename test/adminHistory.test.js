@@ -315,6 +315,7 @@ test("donor campaign donation cards include classification, pickup point and del
   const originalCount = Donacion.countDocuments;
   const originalFind = Donacion.find;
   const originalDeliveryFind = EntregaCampana.findOne;
+  let observedDonationFilter;
   t.after(() => {
     Donante.exists = originalDonorExists;
     Campana.findById = originalCampaignFind;
@@ -334,11 +335,13 @@ test("donor campaign donation cards include classification, pickup point and del
     puntosRecoleccion: [{ _id: pointId, nombre: "Punto central" }],
   });
   Donacion.countDocuments = async () => 1;
-  Donacion.find = () => queryFor([{
+  Donacion.find = (filter) => {
+    observedDonationFilter = filter;
+    return queryFor([{
     _id: donationId,
     campana: campaignId,
     tipo: "fisica",
-    estado: "entregada",
+    estado: "devuelto",
     puntoRecoleccionRef: pointId,
     clasificacionId: { _id: "class-id", nombre: "Ropa" },
     evidencias: [{
@@ -368,7 +371,8 @@ test("donor campaign donation cards include classification, pickup point and del
       },
       imagenUrl: "https://images.example.test/individual-delivery.jpg",
     }],
-  }]);
+    }]);
+  };
   EntregaCampana.findOne = () => queryFor({
     campana: campaignId,
     receptor: "Fundación",
@@ -386,17 +390,26 @@ test("donor campaign donation cards include classification, pickup point and del
 
   await listDonorCampaignDonations({
     params: { donanteId: donorId, campanaId: campaignId },
-    query: {},
+    query: { estado: "devuelta" },
   }, res);
 
   assert.equal(res.statusCode, 200);
+  assert.deepEqual(observedDonationFilter.estado, {
+    $in: ["devuelta", "devuelto"],
+  });
   assert.equal(res.body.items[0].codigoQr, `DONATY:${donationId}`);
+  assert.equal(res.body.items[0].estado, "devuelto");
+  assert.equal(res.body.items[0].estadoLabel, "Devuelta");
   assert.deepEqual(res.body.items[0].puntoRecoleccion, {
     _id: pointId,
     nombre: "Punto central",
   });
   assert.equal(res.body.items[0].clasificacion.nombre, "Ropa");
   assert.equal(res.body.items[0].entrega.general.receptor, "Fundación");
+  assert.equal(
+    res.body.items[0].entrega.general.entregadoPor.nombre,
+    "Recolector"
+  );
   assert.equal(res.body.items[0].entrega.individual.length, 1);
   assert.equal(res.body.items[0].evidencias[0].etapa, "recepcion");
   assert.equal(res.body.items[0].evidencias[0].recolector.nombre, "Recolector");
