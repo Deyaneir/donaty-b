@@ -308,7 +308,7 @@ test("assignment history loads current principal and support assignments without
   ]);
 });
 
-test("collector donation history returns donor, category, date, collector and assigned point", () => {
+test("collector donation history returns image, donor, category, date, collector and assigned point", () => {
   const campaign = {
     _id: "campaign-1",
     nombre: "Campaña real",
@@ -330,6 +330,7 @@ test("collector donation history returns donor, category, date, collector and as
       categoria: "",
       categoriaRef: { _id: "category-1", nombre: "Categoría dinámica" },
       nombreBien: "Alimento",
+      imagenUrl: "https://images.example.test/donation-1.jpg",
       fechaRegistro: "2026-10-10T09:00:00.000Z",
     },
     {
@@ -350,6 +351,7 @@ test("collector donation history returns donor, category, date, collector and as
   assert.equal(items.length, 2);
   assert.deepEqual(items.map((item) => ({
     id: item.id,
+    imagenUrl: item.imagenUrl,
     donante: item.donante,
     categoria: item.categoria,
     nombreDonacion: item.nombreDonacion,
@@ -360,6 +362,7 @@ test("collector donation history returns donor, category, date, collector and as
   })), [
     {
       id: "donation-1",
+      imagenUrl: "https://images.example.test/donation-1.jpg",
       donante: { nombre: "Ana", apellido: "Pérez" },
       categoria: "Categoría dinámica",
       nombreDonacion: "Alimento",
@@ -375,6 +378,7 @@ test("collector donation history returns donor, category, date, collector and as
     },
     {
       id: "donation-2",
+      imagenUrl: undefined,
       donante: { nombre: "Eva", apellido: "López" },
       categoria: "Ropa",
       nombreDonacion: "Abrigo",

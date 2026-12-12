@@ -11,13 +11,29 @@ import {
   isCampaignFinished,
 } from "../services/campaignDelivery.js";
 import { publishCampaignEvent } from "../services/domainEvents.js";
+import { isCollectorAssignedToPoint } from "../utils/pickupPoints.js";
+import {
+  buildGeneralDeliveryFilter,
+  buildPointDeliveryFilter,
+} from "../utils/campaignDeliveryScope.js";
 
 const MAX_DELIVERY_IMAGES = 10;
 
-const serializeCampaignDelivery = (delivery) => {
+const serializeDeliverySummary = (delivery) => ({
+  recibeNombre: delivery.recibeNombre,
+  recibeIdentificacion: delivery.recibeIdentificacion,
+  recibeInstitucion: delivery.recibeInstitucion,
+  fecha: delivery.fecha,
+  fechaEntrega: delivery.fechaEntrega,
+  observacion: delivery.observacion,
+  entregadoPor: delivery.entregadoPor,
+});
+
+const serializeCampaignDelivery = (delivery, { point = null } = {}) => {
   const record = typeof delivery?.toObject === "function"
     ? delivery.toObject()
     : { ...delivery };
+  const pointData = record.puntoRecoleccionDatos || point || null;
   const principal = record.recolectorPrincipal;
   const campaign = record.campana;
   const receiverName = [
@@ -25,10 +41,41 @@ const serializeCampaignDelivery = (delivery) => {
     record.apellidosReceptor,
   ].map((part) => String(part ?? "").trim()).filter(Boolean).join(" ");
   return {
+    tipoEntrega: record.tipoEntrega || "general",
+    puntoRecoleccion: pointData
+      ? {
+          _id: String(record.puntoRecoleccionRef ?? pointData._id ?? ""),
+          nombre: pointData.nombre || record.puntoRecoleccionNombre || "",
+          edificioId: pointData.edificioId ?? null,
+          nombreEdificio: pointData.nombreEdificio || "",
+          edificio: pointData.edificio || "",
+          piso: pointData.piso || "",
+          aula: pointData.aula || "",
+          horariosAtencion: pointData.horariosAtencion || [],
+          descripcion: pointData.descripcion || "",
+          estado: pointData.estado || "",
+          direccion: pointData.direccion || "",
+          referenciasLugar: pointData.referenciasLugar || "",
+          telefonoContacto: pointData.telefonoContacto || "",
+          latitud: pointData.latitud ?? null,
+          longitud: pointData.longitud ?? null,
+        }
+      : record.puntoRecoleccionRef
+        ? {
+            _id: String(record.puntoRecoleccionRef),
+            nombre: record.puntoRecoleccionNombre || "",
+          }
+        : null,
     entrega: {
       recibeNombre: receiverName || record.receptor || "",
+      receptor: record.receptor || "",
+      nombresReceptor: record.nombresReceptor || "",
+      apellidosReceptor: record.apellidosReceptor || "",
       recibeIdentificacion: record.recibeIdentificacion || "",
       recibeInstitucion: record.recibeInstitucion || "",
+      telefonoReceptor: record.telefonoReceptor || "",
+      cargoReceptor: record.cargoReceptor || "",
+      descripcionBienes: record.descripcionBienes || "",
       fecha: record.fechaEntrega || null,
       fechaEntrega: record.fechaEntrega || null,
       observacion: record.observacion || "",
@@ -53,6 +100,13 @@ const serializeCampaignDelivery = (delivery) => {
         })),
       total: classification.cantidadTotal || 0,
     })),
+    productos: record.productos || [],
+    evidencias: (record.evidencias || []).map((evidence) => ({
+      ...(evidence._id ? { id: String(evidence._id) } : {}),
+      imagenUrl: evidence.imagenUrl,
+      fecha: evidence.fecha ?? null,
+    })),
+    donaciones: record.donaciones || [],
   };
 };
 
@@ -64,8 +118,9 @@ const consultarEntregaGeneral = async (req, res) => {
     if (!mongoose.isValidObjectId(campaignId)) {
       return res.status(400).json({ msg: "El identificador de campaña no es válido" });
     }
-
-    const delivery = await EntregaCampana.findOne({ campana: campaignId })
+    const delivery = await EntregaCampana.findOne(
+      buildGeneralDeliveryFilter({ campana: campaignId })
+    )
       .populate("recolectorPrincipal", "nombre apellido")
       .populate("campana", "nombre")
       .lean();
@@ -93,7 +148,7 @@ const consultarEntregaGeneral = async (req, res) => {
       }
       const serialized = serializeCampaignDelivery(delivery);
       return res.status(200).json({
-        entregaGeneral: serialized.entrega,
+        entregaGeneral: serializeDeliverySummary(serialized.entrega),
         campana: serialized.campana,
       });
     }
@@ -117,6 +172,80 @@ const consultarEntregaGeneral = async (req, res) => {
   }
 };
 
+const consultarEntregaPunto = async (req, res) => {
+  try {
+    const campaignId = req.params.campaignId || req.params.campanaId;
+    const { pointId } = req.params;
+    if (!mongoose.isValidObjectId(campaignId) || !mongoose.isValidObjectId(pointId)) {
+      return res.status(400).json({ msg: "Los identificadores de campaña y punto no son válidos" });
+    }
+
+    const campaign = await Campana.findById(campaignId)
+      .select("_id nombre puntosRecoleccion")
+      .lean();
+    if (!campaign) return res.status(404).json({ msg: "La campaña no existe" });
+    const point = (campaign.puntosRecoleccion || []).find(
+      (item) => String(item._id) === String(pointId)
+    );
+    if (!point) return res.status(404).json({ msg: "El punto no existe en esta campaña" });
+
+    const delivery = await EntregaCampana.findOne(
+      buildPointDeliveryFilter(campaign._id, pointId)
+    )
+      .populate("recolectorPrincipal", "nombre apellido")
+      .lean();
+    if (!delivery) {
+      return res.status(404).json({
+        msg: "La entrega de este punto aún no ha sido registrada",
+      });
+    }
+
+    const role = String(req.user?.rol || "").toLowerCase();
+    if (role === "donante") {
+      const donationIds = (delivery.donaciones || [])
+        .map((entry) => entry.donacion?._id ?? entry.donacion)
+        .filter(Boolean);
+      const ownsDonation = donationIds.length
+        ? await Donacion.exists({
+            _id: { $in: donationIds },
+            campana: campaignId,
+            donante: req.user._id,
+          })
+        : false;
+      if (!ownsDonation) {
+        return res.status(403).json({
+          msg: "Solo puedes consultar la entrega de un punto al que pertenece una de tus donaciones",
+        });
+      }
+      const serialized = serializeCampaignDelivery(delivery, { point });
+      return res.status(200).json({
+        entregaPunto: {
+          registrada: true,
+          entrega: serializeDeliverySummary(serialized.entrega),
+          evidencias: serialized.evidencias,
+          puntoRecoleccion: serialized.puntoRecoleccion,
+        },
+        campana: { id: String(campaign._id), nombre: campaign.nombre || "" },
+      });
+    }
+
+    if (
+      role !== "admin"
+      && !isCollectorAssignedToPoint(point, req.user?._id)
+    ) {
+      return res.status(403).json({
+        msg: "Solo los recolectores asignados a este punto pueden consultar su entrega",
+      });
+    }
+    return res.status(200).json(serializeCampaignDelivery(delivery, { point }));
+  } catch (error) {
+    console.error("Error consultando la entrega del punto:", error.message || error);
+    return res.status(500).json({
+      msg: "No se pudo consultar la entrega de este punto",
+    });
+  }
+};
+
 const getDeliveryImages = (files = {}) => {
   const normalize = (value) => value == null ? [] : Array.isArray(value) ? value : [value];
   return [...normalize(files.imagen), ...normalize(files.imagenes)];
@@ -125,24 +254,39 @@ const getDeliveryImages = (files = {}) => {
 const consultarEstadoEntregaGeneral = async (req, res) => {
   try {
     const collectorId = req.user?._id;
-    const { campaignId } = req.params;
+    const campaignId = req.params.campaignId || req.params.campanaId;
+    const pointId = req.params.pointId || null;
     if (!collectorId) return res.status(401).json({ msg: "No autenticado" });
     if (!mongoose.isValidObjectId(campaignId)) {
       return res.status(400).json({ msg: "El identificador de campaña no es válido" });
+    }
+    if (pointId && !mongoose.isValidObjectId(pointId)) {
+      return res.status(400).json({ msg: "El identificador del punto no es válido" });
     }
 
     const campaign = await Campana.findById(campaignId)
       .select("_id estado activa fechaFin puntosRecoleccion responsablesCampana")
       .lean();
     if (!campaign) return res.status(404).json({ msg: "La campaña no existe" });
+    if (
+      pointId
+      && !(campaign.puntosRecoleccion || []).some(
+        (point) => String(point._id) === String(pointId)
+      )
+    ) {
+      return res.status(404).json({ msg: "El punto no existe en esta campaña" });
+    }
 
     const readiness = await getCampaignDeliveryReadiness({
       campaign,
       collectorId,
+      pointId,
     });
     const motivos = [];
     if (!readiness.esRecolectorPrincipal) motivos.push("no_es_recolector_principal");
-    if (!readiness.campanaFinalizada) motivos.push("campana_no_finalizada");
+    if (!pointId && !readiness.campanaFinalizada) {
+      motivos.push("campana_no_finalizada");
+    }
     if (!readiness.recolectorHabilitado) motivos.push("recolector_no_habilitado");
     if (!readiness.totalDonaciones) motivos.push("sin_donaciones");
     if (readiness.totalDonaciones && !readiness.todasEnEntrega) {
@@ -165,14 +309,15 @@ const consultarEstadoEntregaGeneral = async (req, res) => {
       donacionesSinClasificacion: readiness.donacionesSinClasificacion,
       entregaRegistrada: readiness.entregaRegistrada,
       motivos,
+      ...(pointId ? { puntoRecoleccionId: String(pointId) } : {}),
       ...(process.env.CAMPAIGN_DELIVERY_DEBUG === "true"
         ? { debug: readiness.debug }
         : {}),
     });
   } catch (error) {
-    console.error("Error consultando estado de entrega general:", error.message || error);
+    console.error("Error consultando estado de entrega:", error.message || error);
     return res.status(500).json({
-      msg: "No se pudo consultar el estado de la entrega general",
+      msg: "No se pudo consultar el estado de la entrega",
     });
   }
 };
@@ -183,6 +328,7 @@ const registrarEntregaGeneral = async (req, res) => {
   try {
     const collectorId = req.user?._id;
     const campaignId = req.params?.campaignId || req.params?.campanaId;
+    const pointId = req.params?.pointId || null;
     const receptorInput = req.body?.recibeNombre ?? req.body?.receptor;
     const receptor = typeof receptorInput === "string" ? receptorInput.trim() : "";
     const submittedDate = req.body?.fecha ?? req.body?.fechaEntrega;
@@ -190,6 +336,9 @@ const registrarEntregaGeneral = async (req, res) => {
     if (!collectorId) return res.status(401).json({ msg: "No autenticado" });
     if (!mongoose.isValidObjectId(campaignId)) {
       return res.status(400).json({ msg: "El identificador de campaña no es válido" });
+    }
+    if (pointId && !mongoose.isValidObjectId(pointId)) {
+      return res.status(400).json({ msg: "El identificador del punto no es válido" });
     }
     if (!receptor || receptor.length > 180) {
       return res.status(400).json({
@@ -242,10 +391,18 @@ const registrarEntregaGeneral = async (req, res) => {
       .select("_id nombre estado activa fechaFin periodoAcademico puntosRecoleccion")
       .lean();
     if (!campaign) return res.status(404).json({ msg: "La campaña no existe" });
-    if (!isCampaignFinished(campaign)) {
+    if (
+      pointId
+      && !(campaign.puntosRecoleccion || []).some(
+        (point) => String(point._id) === String(pointId)
+      )
+    ) {
+      return res.status(404).json({ msg: "El punto no existe en esta campaña" });
+    }
+    if (!pointId && !isCampaignFinished(campaign)) {
       return res.status(409).json({ msg: "La campaña todavía no ha finalizado" });
     }
-    const isPrincipal = findCampaignPrincipalPoint(campaign, collectorId);
+    const isPrincipal = findCampaignPrincipalPoint(campaign, collectorId, pointId);
     if (!isPrincipal) {
       return res.status(403).json({
         msg: "Solo el recolector principal de un punto de la campaña puede registrar la entrega",
@@ -254,12 +411,18 @@ const registrarEntregaGeneral = async (req, res) => {
 
     for (const image of images) {
       uploadedImages.push(
-        await uploadImage(image, "donaty/evidencias/entrega-campana")
+        await uploadImage(
+          image,
+          pointId
+            ? "donaty/evidencias/entrega-puntos"
+            : "donaty/evidencias/entrega-campana"
+        )
       );
     }
     const entregaGeneral = await createCampaignDelivery({
       campaignId,
       collectorId,
+      pointId,
       receptor,
       nombresReceptor,
       apellidosReceptor,
@@ -277,10 +440,18 @@ const registrarEntregaGeneral = async (req, res) => {
     });
 
     uploadedImages.length = 0;
-    await publishCampaignEvent(req, "campaign.delivery.registered", campaign);
+    await publishCampaignEvent(
+      req,
+      pointId ? "campaign.point-delivery.registered" : "campaign.delivery.registered",
+      campaign
+    );
     return res.status(201).json({
-      msg: "Entrega general de campaña registrada correctamente",
-      entregaGeneral: serializeCampaignDelivery(entregaGeneral),
+      msg: pointId
+        ? "Entrega del punto registrada correctamente"
+        : "Entrega general de campaña registrada correctamente",
+      ...(pointId
+        ? { entregaPunto: serializeCampaignDelivery(entregaGeneral) }
+        : { entregaGeneral: serializeCampaignDelivery(entregaGeneral) }),
     });
   } catch (error) {
     for (const image of uploadedImages) {
@@ -293,9 +464,9 @@ const registrarEntregaGeneral = async (req, res) => {
         );
       }
     }
-    console.error("Error registrando la entrega general:", error.message || error);
+    console.error("Error registrando la entrega de campaña:", error.message || error);
     return res.status(error.statusCode || 500).json({
-      msg: error.statusCode ? error.message : "Error al registrar la entrega general",
+      msg: error.statusCode ? error.message : "Error al registrar la entrega de campaña",
     });
   } finally {
     for (const image of images) {
@@ -316,6 +487,7 @@ const registrarEntregaGeneral = async (req, res) => {
 
 export {
   consultarEntregaGeneral,
+  consultarEntregaPunto,
   consultarEstadoEntregaGeneral,
   registrarEntregaGeneral,
 };

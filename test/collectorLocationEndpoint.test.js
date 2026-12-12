@@ -5,6 +5,7 @@ import FcmDevice from "../src/models/FcmDevice.js";
 import NotificationEvent from "../src/models/NotificationEvent.js";
 import Recolector from "../src/models/Recolector.js";
 import CollectorLocation from "../src/models/CollectorLocation.js";
+import CollectorLocationEvent from "../src/models/CollectorLocationEvent.js";
 import CollectorLocationSimulation from "../src/models/CollectorLocationSimulation.js";
 import {
   actualizarUbicacionRecolector,
@@ -162,8 +163,11 @@ test("notifies admins once when a collector transitions outside campus", async (
     nombre: "Ana",
     apellido: "Pérez",
     ubicacionGps: {
-      estadoGeografico: "dentro",
-      capturadoEn: new Date(Date.now() - 1000),
+      estadoGeografico: "fuera",
+      latitud: -0.1807,
+      longitud: -78.4678,
+      precisionMetros: 8,
+      capturadoEn: new Date(Date.now() - 10 * 60 * 1000),
     },
   };
   const restore = stubCollector(collector);
@@ -172,8 +176,10 @@ test("notifies admins once when a collector transitions outside campus", async (
     notificationFindOneAndUpdate: NotificationEvent.findOneAndUpdate,
     notificationUpdateMany: NotificationEvent.updateMany,
     deviceFind: FcmDevice.find,
+    createLocationEvent: CollectorLocationEvent.create,
   };
   const savedNotifications = [];
+  const savedLocationEvents = [];
   Admin.find = () => ({
     select() {
       return this;
@@ -191,6 +197,10 @@ test("notifies admins once when a collector transitions outside campus", async (
     },
     lean: async () => [],
   });
+  CollectorLocationEvent.create = async (event) => {
+    savedLocationEvents.push(event);
+    return [{ _id: `location-event-${savedLocationEvents.length}`, ...event }];
+  };
   Recolector.updateOne = async (_filter, update) => {
     collector.ubicacionGps = update.$set.ubicacionGps;
     return { acknowledged: true, matchedCount: 1 };
@@ -222,6 +232,9 @@ test("notifies admins once when a collector transitions outside campus", async (
     );
     assert.equal(savedNotifications[0].values.data.collectorName, "Ana Pérez");
     assert.equal(savedNotifications[0].values.data.state, "fuera");
+    assert.equal(savedLocationEvents.length, 1);
+    assert.equal(savedLocationEvents[0].collectorName, "Ana Pérez");
+    assert.equal(savedLocationEvents[0].state, "fuera");
   } finally {
     restore();
     Admin.find = originals.adminFind;
@@ -229,6 +242,7 @@ test("notifies admins once when a collector transitions outside campus", async (
       originals.notificationFindOneAndUpdate;
     NotificationEvent.updateMany = originals.notificationUpdateMany;
     FcmDevice.find = originals.deviceFind;
+    CollectorLocationEvent.create = originals.createLocationEvent;
     if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = originalNodeEnv;
   }

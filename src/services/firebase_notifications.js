@@ -87,7 +87,7 @@ const createNotificationSender = ({
 
     for (const recipient of normalizedRecipients) {
       try {
-        const notification = await notificationModel.findOneAndUpdate(
+        const upsertResult = await notificationModel.findOneAndUpdate(
           {
             eventKey,
             recipientId: recipient.userId,
@@ -109,8 +109,32 @@ const createNotificationSender = ({
               pushStatus: "pending",
             },
           },
-          { upsert: true, new: true, setDefaultsOnInsert: true }
+          {
+            upsert: true,
+            new: true,
+            setDefaultsOnInsert: true,
+            includeResultMetadata: true,
+          }
         );
+        const hasResultMetadata =
+          upsertResult
+          && Object.hasOwn(upsertResult, "lastErrorObject");
+        const notification = hasResultMetadata
+          ? upsertResult.value
+          : upsertResult;
+        const alreadyDelivered =
+          notification
+          && ["sent", "partial_failure"].includes(notification.pushStatus);
+        if (
+          !notification
+          || (
+            hasResultMetadata
+            && upsertResult.lastErrorObject.updatedExisting
+            && alreadyDelivered
+          )
+        ) {
+          continue;
+        }
         persisted.push({ notification, recipient });
       } catch (error) {
         if (error?.code === 11000) continue;

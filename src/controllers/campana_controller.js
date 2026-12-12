@@ -44,6 +44,7 @@ import {
   getCampaignDeliveryReadiness,
   isCampaignFinished,
 } from "../services/campaignDelivery.js";
+import { buildGeneralDeliveryFilter } from "../utils/campaignDeliveryScope.js";
 import {
   selectLatestCollectorLocation,
   serializeCollectorLocation,
@@ -1047,6 +1048,21 @@ const normalizePickupPoints = (
     error.statusCode = 409;
     throw error;
   }
+  const activeLocations = points
+    .filter((point) =>
+      point.activo
+      && (point.edificioId !== null || point.edificio || point.nombreEdificio)
+      && point.piso
+      && point.aula
+    )
+    .map((point) => point.claveUnica);
+  if (new Set(activeLocations).size !== activeLocations.length) {
+    const error = new Error(
+      "No se puede repetir el aula del mismo edificio y piso en puntos activos de una campaña"
+    );
+    error.statusCode = 409;
+    throw error;
+  }
   return points;
 };
 
@@ -1229,9 +1245,10 @@ const listarCampanas = async (req, res) => {
       .filter((campaign) => isCampaignFinished(campaign))
       .map((campaign) => campaign._id);
     const deliveredCampaignIds = finishedCampaignIds.length
-      ? new Set((await EntregaCampana.distinct("campana", {
-          campana: { $in: finishedCampaignIds },
-        })).map(String))
+      ? new Set((await EntregaCampana.distinct(
+          "campana",
+          buildGeneralDeliveryFilter({ campana: { $in: finishedCampaignIds } })
+        )).map(String))
       : new Set();
     const responseCampaigns = campanas.map((campaign) => {
         const serialized = campaign.toObject();
@@ -1842,6 +1859,15 @@ const actualizarCampana = async (req, res) => {
       ) {
         return res.status(409).json({
           msg: "Completa nombre, descripción, ubicación, imagen, meta y fechas antes de activar la campaña",
+        });
+      }
+      const activeCategory = await Categoria.exists({
+        campana: actual._id,
+        activa: true,
+      });
+      if (!activeCategory) {
+        return res.status(409).json({
+          msg: "Crea y activa al menos una categoría antes de activar la campaña",
         });
       }
       await validateCampaignCanBeActivated(

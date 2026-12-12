@@ -56,6 +56,33 @@ test("accepts mobile building, floor and classroom fields without explicit name"
   assert.equal(point.longitud, null);
 });
 
+test("rejects duplicate active classrooms within a campaign point list", () => {
+  const first = {
+    ...mobilePayload,
+    aula: "203",
+    edificioId: 16,
+    piso: "2",
+  };
+  const duplicate = {
+    ...mobilePayload,
+    nombre: "Otra ubicación",
+    aula: " 203 ",
+    edificioId: 16,
+    piso: "2",
+  };
+
+  assert.throws(
+    () => normalizePickupPoints([first, duplicate]),
+    {
+      statusCode: 409,
+      message: "No se puede repetir el aula del mismo edificio y piso en puntos activos de una campaña",
+    }
+  );
+  assert.doesNotThrow(() =>
+    normalizePickupPoints([first, { ...duplicate, activo: false, estado: "inactivo" }])
+  );
+});
+
 test("requires building, floor and classroom without requiring weekly schedules", () => {
   assert.throws(
     () => normalizePickupPoints([{

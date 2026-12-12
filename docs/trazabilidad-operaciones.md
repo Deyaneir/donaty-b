@@ -114,6 +114,14 @@ Respuesta `200`:
 
 `rol` admite `principal` o `apoyo`; se puede omitir para conservar el comportamiento anterior. Para sustituir a un recolector y transferir sus donaciones, enviar también `recolectorAnteriorId` con el ID del recolector asignado actualmente al mismo punto. La operación conserva estados y evidencias, registra el cambio en los historiales de campaña y donaciones, y libera la reserva del recolector anterior. Cada punto conserva un solo `responsableRecolector` principal. Designar uno nuevo sin indicar `recolectorAnteriorId` conserva el comportamiento anterior; cambiar el principal a apoyo exige que haya otro recolector para promover. Un apoyo no puede registrar la entrega general.
 
+### Entregas por punto y entrega general
+
+- `GET /api/campanas/:campaignId/puntos/:pointId/entrega/estado` devuelve la elegibilidad del principal del punto seleccionado. Solo considera las donaciones de ese punto y puede habilitar su entrega mientras la campaña sigue activa; no espera a que terminen ni se entreguen otros puntos.
+- `POST /api/campanas/:campaignId/puntos/:pointId/entrega` — recolector principal del punto. Acepta los campos de receptor (`recibeNombre` o `receptor`, `nombresReceptor`, `apellidosReceptor`, `recibeIdentificacion`, `recibeInstitucion`, `telefonoReceptor`, `cargoReceptor`), `fecha`/`fechaEntrega`, `observacion`, `descripcionBienes` y fotos `imagen`/`imagenes`. Responde `201` con `{ msg, entregaPunto }`.
+- `GET /api/campanas/:campaignId/puntos/:pointId/entrega` — administrador o recolector asignado al punto; un donante solo si tiene una donación incluida en esa entrega. Para administrador/recolector, `entregaPunto` de POST y la respuesta raíz de GET contienen `tipoEntrega`, `puntoRecoleccion` (snapshot de ubicación, edificio, piso, aula, horarios, descripción y contacto), `entrega` (datos completos del receptor y fecha), `tablas`, `productos`, `evidencias` (`imagenUrl`, `fecha`) y trazas de las donaciones del punto. El donante recibe solo el resumen autorizado, sus evidencias y el punto, sin inventario ni traza.
+- Una entrega por punto transiciona únicamente sus donaciones `en_entrega` a `entregada`, conserva su propia evidencia y traza y bloquea nuevas donaciones en ese punto. Los demás puntos de una campaña activa permanecen disponibles. La entrega general conserva su regla previa: requiere campaña finalizada y todas las donaciones listas; se registra por separado y no se combina con entregas parciales por punto.
+- Antes de desplegar esta versión sobre una base existente, ejecutar `npm run migrate:campaign-delivery-scope` una vez para etiquetar las entregas existentes como generales y reemplazar el índice único por campaña por índices independientes de entrega general y por punto.
+
 Los responsables no recolectores de una campaña se configuran por separado en `POST /api/campanas` o `PATCH|PUT /api/campanas/:id`, con `responsablesCampana`:
 
 ```json

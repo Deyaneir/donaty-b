@@ -108,6 +108,7 @@ const isDuplicateKeyError = (error) => error?.code === 11000;
 const serializeResponse = (body) => JSON.parse(JSON.stringify(body));
 const getEntityId = (body, req) =>
   req.params?.id
+  ?? req.params?.pointId
   ?? req.params?.campaignId
   ?? req.params?.campanaId
   ?? body?.donacion?._id
@@ -162,7 +163,7 @@ const makeMiddleware = ({
         localCreatedAt: typeof (req.body?.createdAtLocal ?? req.body?.localCreatedAt) === "string"
           ? req.body.createdAtLocal ?? req.body.localCreatedAt
           : null,
-        entityId: req.params?.id ?? req.params?.campaignId ?? req.params?.campanaId ?? null,
+        entityId: req.params?.id ?? req.params?.pointId ?? req.params?.campaignId ?? req.params?.campanaId ?? null,
         receivedAt,
       });
     } catch (error) {

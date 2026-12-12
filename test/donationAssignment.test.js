@@ -98,6 +98,7 @@ const createTransactionalModels = () => {
   };
   const donations = [];
   let deliveryExists = false;
+  let deliveredPointIds = [];
   let transactionTail = Promise.resolve();
 
   const query = (resolve) => ({
@@ -141,7 +142,11 @@ const createTransactionalModels = () => {
     },
     deliveryModel: {
       exists: () => query(() => deliveryExists),
+      find: () => query(() => deliveredPointIds.map((puntoRecoleccionRef) => ({
+        puntoRecoleccionRef,
+      }))),
       setExists(value) { deliveryExists = value; },
+      setDeliveredPointIds(value) { deliveredPointIds = value; },
     },
     donationModel: {
       aggregate: () => query(() => {
@@ -318,6 +323,38 @@ test("blocks new donation registrations after a campaign delivery exists", async
       buildDonation: () => ({}),
     }),
     { statusCode: 409, message: "La campaña ya tiene una entrega general registrada" }
+  );
+});
+
+test("a point delivery stops donations only at that point while the campaign stays open", async () => {
+  const models = createTransactionalModels();
+  models.deliveryModel.setDeliveredPointIds(["point-a"]);
+
+  const donation = await createDonationWithAssignment({
+    campaignId: models.campaign._id,
+    ...models,
+    randomInt: () => 0,
+    buildDonation: ({ campaign, point, collector, assignedAt }) => ({
+      campaign: campaign._id,
+      puntoRecoleccionRef: point._id,
+      recolector: collector._id,
+      fechaAsignacion: assignedAt,
+      estado: "pendiente",
+    }),
+  });
+  assert.equal(donation.donacion.puntoRecoleccionRef, "point-b");
+
+  await assert.rejects(
+    createDonationWithAssignment({
+      campaignId: models.campaign._id,
+      pointId: "point-a",
+      ...models,
+      buildDonation: () => ({ estado: "pendiente" }),
+    }),
+    {
+      statusCode: 409,
+      message: "El punto ya tiene una entrega registrada y no acepta nuevas donaciones",
+    }
   );
 });
 

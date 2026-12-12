@@ -6,6 +6,7 @@ import EntregaCampana from "../models/EntregaCampana.js";
 import Recolector from "../models/Recolector.js";
 import { isCampaignFinished } from "./campaignDelivery.js";
 import { isCampaignAvailableNow } from "../utils/campaignSchedule.js";
+import { buildGeneralDeliveryFilter } from "../utils/campaignDeliveryScope.js";
 
 const TERMINAL_DONATION_STATES = ["cancelada", "entregada", "devuelta"];
 
@@ -119,17 +120,33 @@ const createDonationWithAssignment = async ({
         );
       }
 
-      if (await deliveryModel.exists({ campana: campaign._id }).session(session)) {
+      if (
+        await deliveryModel.exists(
+          buildGeneralDeliveryFilter({ campana: campaign._id })
+        ).session(session)
+      ) {
         throw assignmentError("La campaña ya tiene una entrega general registrada");
       }
+      const completedPoints = typeof deliveryModel.find === "function"
+        ? await deliveryModel.find({
+            campana: campaign._id,
+            tipoEntrega: "punto",
+          }).select("puntoRecoleccionRef").session(session).lean()
+        : [];
+      const completedPointIds = new Set(
+        completedPoints.map((delivery) => String(delivery.puntoRecoleccionRef))
+      );
 
       const activePoints = (campaign.puntosRecoleccion || [])
         .filter(isPointAvailable)
+        .filter((point) => !completedPointIds.has(String(point._id)))
         .filter((point) => !pointId || String(point._id) === String(pointId));
       if (!activePoints.length) {
         throw assignmentError(
           pointId
-            ? "El punto indicado no existe o no está disponible en esta campaña"
+            ? completedPointIds.has(String(pointId))
+              ? "El punto ya tiene una entrega registrada y no acepta nuevas donaciones"
+              : "El punto indicado no existe o no está disponible en esta campaña"
             : "La campaña no tiene puntos de recolección activos y disponibles"
         );
       }

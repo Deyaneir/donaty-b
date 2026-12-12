@@ -61,16 +61,49 @@ const donationTraceSchema = new Schema(
   { _id: false }
 );
 
+const puntoRecoleccionDatosSchema = new Schema(
+  {
+    nombre: { type: String, default: "", trim: true, maxlength: 120 },
+    edificioId: { type: Number, min: 1, default: null },
+    nombreEdificio: { type: String, default: "", trim: true, maxlength: 160 },
+    edificio: { type: String, default: "", trim: true, maxlength: 120 },
+    piso: { type: String, default: "", trim: true, maxlength: 40 },
+    aula: { type: String, default: "", trim: true, maxlength: 80 },
+    horariosAtencion: {
+      type: [{
+        diaSemana: { type: Number, min: 1, max: 7, required: true },
+        horaInicio: { type: String, required: true },
+        horaFin: { type: String, required: true },
+      }],
+      default: [],
+    },
+    descripcion: { type: String, default: "", trim: true, maxlength: 500 },
+    estado: { type: String, default: "", trim: true },
+    direccion: { type: String, default: "", trim: true, maxlength: 500 },
+    referenciasLugar: { type: String, default: "", trim: true, maxlength: 500 },
+    telefonoContacto: { type: String, default: "", trim: true, maxlength: 30 },
+    latitud: { type: Number, min: -90, max: 90, default: null },
+    longitud: { type: Number, min: -180, max: 180, default: null },
+  },
+  { _id: false }
+);
+
 const entregaCampanaSchema = new Schema(
   {
     campana: {
       type: Schema.Types.ObjectId,
       ref: "Campana",
       required: true,
-      unique: true,
-      index: true,
+    },
+    tipoEntrega: {
+      type: String,
+      enum: ["general", "punto"],
+      default: "general",
+      required: true,
     },
     puntoRecoleccionRef: { type: Schema.Types.ObjectId, default: null },
+    puntoRecoleccionNombre: { type: String, default: "", trim: true, maxlength: 120 },
+    puntoRecoleccionDatos: { type: puntoRecoleccionDatosSchema, default: null },
     recolectorPrincipal: {
       type: Schema.Types.ObjectId,
       ref: "Recolector",
@@ -101,6 +134,21 @@ const entregaCampanaSchema = new Schema(
     },
   },
   { timestamps: true, collection: "entregas_campana" }
+);
+
+entregaCampanaSchema.index(
+  { campana: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { tipoEntrega: "general" },
+  }
+);
+entregaCampanaSchema.index(
+  { campana: 1, puntoRecoleccionRef: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { tipoEntrega: "punto" },
+  }
 );
 
 const EntregaCampana = model("EntregaCampana", entregaCampanaSchema);

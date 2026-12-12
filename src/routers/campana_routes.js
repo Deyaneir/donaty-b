@@ -25,6 +25,7 @@ import {
 } from "../controllers/campana_admin_controller.js";
 import {
   consultarEntregaGeneral,
+  consultarEntregaPunto,
   consultarEstadoEntregaGeneral,
   registrarEntregaGeneral,
 } from "../controllers/entrega_campana_controller.js";
@@ -70,6 +71,18 @@ router.get(
   consultarEstadoEntregaGeneral
 );
 router.get(
+  "/:campaignId/puntos/:pointId/entrega/estado",
+  auth,
+  requireRole("recolector"),
+  consultarEstadoEntregaGeneral
+);
+router.get(
+  "/:campaignId/puntos/:pointId/entrega",
+  auth,
+  requireRole("admin", "recolector", "donante"),
+  consultarEntregaPunto
+);
+router.get(
   "/:campanaId/entrega",
   auth,
   requireRole("admin", "recolector", "donante"),
@@ -77,6 +90,13 @@ router.get(
 );
 router.post(
   "/:campaignId/entrega-general",
+  auth,
+  requireRole("recolector"),
+  offlineIdempotency("campaign.delivery.register"),
+  registrarEntregaGeneral
+);
+router.post(
+  "/:campaignId/puntos/:pointId/entrega",
   auth,
   requireRole("recolector"),
   offlineIdempotency("campaign.delivery.register"),

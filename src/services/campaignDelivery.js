@@ -5,6 +5,10 @@ import EntregaCampana from "../models/EntregaCampana.js";
 import Recolector from "../models/Recolector.js";
 import Clasificacion from "../models/Clasificacion.js";
 import { isCampaignScheduleFinished } from "../utils/campaignSchedule.js";
+import {
+  buildGeneralDeliveryFilter,
+  buildPointDeliveryFilter,
+} from "../utils/campaignDeliveryScope.js";
 
 const deliveryError = (message, statusCode = 409) =>
   Object.assign(new Error(message), { statusCode });
@@ -43,11 +47,17 @@ const calcularPuedeEntregar = (
   user,
   donations = [],
   existingDelivery = null,
-  now = new Date()
+  now = new Date(),
+  pointId = null
 ) => {
   const collectorId = user?._id ?? user?.id;
-  const principalPoint = findCampaignPrincipalPoint(campaign, collectorId);
-  const eligibleDonations = donations.filter(
+  const principalPoint = findCampaignPrincipalPoint(campaign, collectorId, pointId);
+  const scopedDonations = pointId == null
+    ? donations
+    : donations.filter(
+        (donation) => String(donation.puntoRecoleccionRef ?? "") === String(pointId)
+      );
+  const eligibleDonations = scopedDonations.filter(
     (donation) => !EXCLUDED_DELIVERY_STATES.has(normalizeDonationState(donation.estado))
   );
   const enEntrega = eligibleDonations.filter(
@@ -61,6 +71,7 @@ const calcularPuedeEntregar = (
     }));
   const esPrincipal = Boolean(principalPoint);
   const finalizada = isCampaignFinished(campaign, now);
+  const puedeCompletarAlcance = pointId != null || finalizada;
   const todasEnEntrega = eligibleDonations.length > 0
     && enEntrega.length === eligibleDonations.length;
   const yaEntregada = Boolean(existingDelivery);
@@ -73,7 +84,8 @@ const calcularPuedeEntregar = (
     enEntrega: enEntrega.length,
     estadosNoEntrega,
     yaEntregada,
-    puedeEntregar: esPrincipal && finalizada && todasEnEntrega && !yaEntregada,
+    puedeEntregar:
+      esPrincipal && puedeCompletarAlcance && todasEnEntrega && !yaEntregada,
     donations: eligibleDonations,
     puntoRecoleccionRef: principalPoint?._id ?? null,
   };
@@ -106,9 +118,16 @@ const getCampaignPrincipalCollectorId = (campaign, point) => {
   return isAssignedToPoint ? soleCollectorId : "";
 };
 
-const findCampaignPrincipalPoint = (campaign, collectorId) => {
+const findCampaignPrincipalPoint = (campaign, collectorId, pointId = null) => {
   const points = campaign?.puntosRecoleccion || [];
   const requestedId = String(collectorId ?? "");
+  if (pointId != null) {
+    const point = points.find((item) => String(item._id) === String(pointId));
+    return point
+      && getCampaignPrincipalCollectorId(campaign, point) === requestedId
+      ? point
+      : null;
+  }
   const explicitlyAssignedPoint = points.find(
     (point) =>
       String(point.responsableRecolector?._id ?? point.responsableRecolector ?? "")
@@ -241,12 +260,20 @@ const buildDeliveryGoodsDescription = (products) =>
 const getCampaignDeliveryReadiness = async ({
   campaign,
   collectorId,
+  pointId = null,
   donationModel = Donacion,
   deliveryModel = EntregaCampana,
   collectorModel = Recolector,
   session = null,
 }) => {
   const withSession = (query) => session ? query.session(session) : query;
+  const deliveryFilter = pointId == null
+    ? buildGeneralDeliveryFilter({ campana: campaign._id })
+    : buildPointDeliveryFilter(campaign._id, pointId);
+  const donationFilter = {
+    campana: campaign._id,
+    ...(pointId == null ? {} : { puntoRecoleccionRef: pointId }),
+  };
   const [collector, existingDelivery, allDonations] = await Promise.all([
     withSession(collectorModel.findOne({
       _id: collectorId,
@@ -254,14 +281,16 @@ const getCampaignDeliveryReadiness = async ({
       aprobado: { $ne: false },
       confirmEmail: true,
     })),
-    withSession(deliveryModel.findOne({ campana: campaign._id })),
-    withSession(donationModel.find({ campana: campaign._id })).lean(),
+    withSession(deliveryModel.findOne(deliveryFilter)),
+    withSession(donationModel.find(donationFilter)).lean(),
   ]);
   const eligibility = calcularPuedeEntregar(
     campaign,
     { _id: collectorId },
     allDonations,
-    existingDelivery
+    existingDelivery,
+    new Date(),
+    pointId
   );
   const donations = eligibility.donations;
   const donacionesPendientes = donations.filter(
@@ -285,6 +314,7 @@ const getCampaignDeliveryReadiness = async ({
       enEntrega: eligibility.enEntrega,
       estadosNoEntrega: eligibility.estadosNoEntrega,
       yaEntregada: eligibility.yaEntregada,
+      puntoRecoleccionRef: pointId ?? null,
     });
   }
 
@@ -312,6 +342,7 @@ const getCampaignDeliveryReadiness = async ({
       yaEntregada: eligibility.yaEntregada,
     },
     puntoRecoleccionRef: eligibility.puntoRecoleccionRef,
+    puntoId: pointId == null ? null : String(pointId),
     donations,
   };
 };
@@ -330,6 +361,7 @@ const createCampaignDelivery = async ({
   descripcionBienes = "",
   fechaEntrega,
   evidencias,
+  pointId = null,
   campaignModel = Campana,
   donationModel = Donacion,
   deliveryModel = EntregaCampana,
@@ -345,14 +377,14 @@ const createCampaignDelivery = async ({
       const campaign = await campaignModel.findById(campaignId).session(session);
       if (!campaign) throw deliveryError("La campaña no existe", 404);
 
-      const principalPoint = findCampaignPrincipalPoint(campaign, collectorId);
+      const principalPoint = findCampaignPrincipalPoint(campaign, collectorId, pointId);
       if (!principalPoint) {
         throw deliveryError(
           "Solo el recolector principal de un punto de la campaña puede registrar la entrega",
           403
         );
       }
-      if (!isCampaignFinished(campaign)) {
+      if (pointId == null && !isCampaignFinished(campaign)) {
         throw deliveryError("La campaña todavía no ha finalizado");
       }
 
@@ -366,9 +398,33 @@ const createCampaignDelivery = async ({
         throw deliveryError("El recolector principal no está habilitado", 403);
       }
 
-      const existing = await deliveryModel.findOne({ campana: campaign._id }).session(session);
+      const existing = await deliveryModel.findOne(
+        pointId == null
+          ? buildGeneralDeliveryFilter({ campana: campaign._id })
+          : buildPointDeliveryFilter(campaign._id, pointId)
+      ).session(session);
       if (existing) {
-        throw deliveryError("La entrega general de esta campaña ya fue registrada");
+        throw deliveryError(pointId == null
+          ? "La entrega general de esta campaña ya fue registrada"
+          : "La entrega de este punto ya fue registrada");
+      }
+      if (pointId == null) {
+        const pointDelivery = await deliveryModel.findOne({
+          campana: campaign._id,
+          tipoEntrega: "punto",
+        }).session(session);
+        if (pointDelivery) {
+          throw deliveryError(
+            "La campaña ya tiene entregas registradas por punto y no puede registrarse como entrega general"
+          );
+        }
+      } else {
+        const generalDelivery = await deliveryModel.findOne(
+          buildGeneralDeliveryFilter({ campana: campaign._id })
+        ).session(session);
+        if (generalDelivery) {
+          throw deliveryError("La entrega general de esta campaña ya fue registrada");
+        }
       }
       const lock = await campaignModel.updateOne(
         { _id: campaign._id },
@@ -382,6 +438,7 @@ const createCampaignDelivery = async ({
       const readiness = await getCampaignDeliveryReadiness({
         campaign,
         collectorId,
+        pointId,
         donationModel,
         deliveryModel,
         collectorModel,
@@ -445,7 +502,25 @@ const createCampaignDelivery = async ({
         || buildDeliveryGoodsDescription(products);
       const delivery = {
         campana: campaign._id,
+        tipoEntrega: pointId == null ? "general" : "punto",
         puntoRecoleccionRef: principalPoint._id,
+        puntoRecoleccionNombre: principalPoint.nombre || "",
+        puntoRecoleccionDatos: {
+          nombre: principalPoint.nombre || "",
+          edificioId: principalPoint.edificioId ?? null,
+          nombreEdificio: principalPoint.nombreEdificio || "",
+          edificio: principalPoint.edificio || "",
+          piso: principalPoint.piso || "",
+          aula: principalPoint.aula || "",
+          horariosAtencion: principalPoint.horariosAtencion || [],
+          descripcion: principalPoint.descripcion || "",
+          estado: principalPoint.estado || "",
+          direccion: principalPoint.direccion || "",
+          referenciasLugar: principalPoint.referenciasLugar || "",
+          telefonoContacto: principalPoint.telefonoContacto || "",
+          latitud: principalPoint.latitud ?? null,
+          longitud: principalPoint.longitud ?? null,
+        },
         recolectorPrincipal: collectorId,
         recolectorPrincipalNombre: collector.nombre || "",
         recolectorPrincipalApellido: collector.apellido || "",
@@ -475,7 +550,9 @@ const createCampaignDelivery = async ({
         responsable: collectorId,
         rolResponsable: "recolector",
         fecha: fechaEntrega,
-        observaciones: "Entrega general de campaña",
+        observaciones: pointId == null
+          ? "Entrega general de campaña"
+          : "Entrega de punto de recolección",
       };
       const updatedDonations = await donationModel.updateMany(
         {

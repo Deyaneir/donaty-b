@@ -34,6 +34,7 @@ const createHarness = ({
   const eventModel = {
     async findOneAndUpdate(filter, update) {
       const key = `${filter.eventKey}:${filter.recipientRole}:${filter.recipientId}`;
+      const updatedExisting = events.has(key);
       if (!events.has(key)) {
         events.set(key, {
           _id: `event-${events.size + 1}`,
@@ -41,7 +42,10 @@ const createHarness = ({
           pushSentAt: null,
         });
       }
-      return events.get(key);
+      return {
+        value: events.get(key),
+        lastErrorObject: { updatedExisting },
+      };
     },
     async updateOne(filter, update) {
       const event = [...events.values()].find((item) => item._id === filter._id);
@@ -173,6 +177,74 @@ test("sends a notification payload only to active devices for each recipient rol
       { recipientId: "donor-2", recipientRole: "donante", pushStatus: "no_devices" },
     ]
   );
+});
+
+test("does not resend an already-delivered notification event", async () => {
+  let sendCount = 0;
+  const harness = createHarness({
+    devices: [
+      { token: "collector-device-token", userId: "collector-1", role: "recolector", active: true },
+    ],
+    sendEachForMulticast: async () => {
+      sendCount += 1;
+      return {
+        responses: [{ success: true }],
+        successCount: 1,
+        failureCount: 0,
+      };
+    },
+  });
+  const notification = {
+    eventKey: "campaign-assignment-retry",
+    recipients: [{ userId: "collector-1", role: "recolector" }],
+    title: "Asignación actualizada",
+    body: "Se actualizó tu asignación.",
+    data: { type: "collector_point_assignment" },
+  };
+
+  const firstResult = await harness.sender(notification);
+  const retryResult = await harness.sender(notification);
+
+  assert.equal(firstResult.status, "sent");
+  assert.equal(retryResult.status, "duplicate");
+  assert.equal(sendCount, 1);
+  assert.equal(harness.events.size, 1);
+});
+
+test("retries an existing notification event after a failed push", async () => {
+  let sendCount = 0;
+  const harness = createHarness({
+    devices: [
+      { token: "collector-device-token", userId: "collector-1", role: "recolector", active: true },
+    ],
+    sendEachForMulticast: async () => {
+      sendCount += 1;
+      if (sendCount === 1) {
+        throw Object.assign(new Error("temporary failure"), {
+          code: "messaging/server-unavailable",
+        });
+      }
+      return {
+        responses: [{ success: true }],
+        successCount: 1,
+        failureCount: 0,
+      };
+    },
+  });
+  const notification = {
+    eventKey: "campaign-assignment-retry-after-failure",
+    recipients: [{ userId: "collector-1", role: "recolector" }],
+    title: "Asignación actualizada",
+    body: "Se actualizó tu asignación.",
+    data: { type: "collector_point_assignment" },
+  };
+
+  const firstResult = await harness.sender(notification);
+  const retryResult = await harness.sender(notification);
+
+  assert.equal(firstResult.status, "failed");
+  assert.equal(retryResult.status, "sent");
+  assert.equal(sendCount, 2);
 });
 
 test("deactivates invalid FCM tokens without deactivating valid devices", async () => {

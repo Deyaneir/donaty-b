@@ -533,8 +533,17 @@ const actualizarUbicacionRecolector = async (req, res) => {
     if (!collector || collector.status === false) {
       return res.status(403).json({ msg: "La cuenta de recolector no está activa" });
     }
-    const previousGeographicState =
-      collector.ubicacionGps?.estadoGeografico ?? null;
+    const recibidoEn = new Date();
+    const previousLocation = collector.ubicacionGps;
+    const previousGeographicState = classifyCollectorGeofenceState({
+      collectorActive: collector.status !== false,
+      capturedAt: previousLocation?.capturadoEn,
+      latitude: previousLocation?.latitud,
+      longitude: previousLocation?.longitud,
+      accuracyMeters: previousLocation?.precisionMetros,
+      insideGeofence: previousLocation?.estadoGeografico === "dentro",
+      now: recibidoEn.getTime(),
+    });
 
     if (automaticTracking && isCollectorLocationSimulatorEnabled()) {
       const activeSimulation = await CollectorLocationSimulation.findOne({
@@ -549,7 +558,6 @@ const actualizarUbicacionRecolector = async (req, res) => {
       }
     }
 
-    const recibidoEn = new Date();
     const insideGeofence = isInsideEpnCampus(latitude, longitude);
     const state = classifyCollectorGeofenceState({
       collectorActive: true,
@@ -602,13 +610,31 @@ const actualizarUbicacionRecolector = async (req, res) => {
       throw new Error("MongoDB no confirmó el registro del historial GPS");
     }
 
-    if (
-      state === "fuera"
-      && getCollectorGeofenceTransition(
-        previousGeographicState,
-        estadoGeografico
-      ) === "salida"
-    ) {
+    const geofenceTransition = getCollectorGeofenceTransition(
+      previousGeographicState,
+      state
+    );
+    if (state === "fuera" && geofenceTransition === "salida") {
+      try {
+        await CollectorLocationEvent.create({
+          eventKey:
+            `collector-geofence-exit:${user._id}:` +
+            `${recibidoEn.getTime()}`,
+          collector: user._id,
+          collectorName,
+          state,
+          latitude,
+          longitude,
+          accuracyMeters: accuracy,
+          capturedAt: capturedAt ?? recibidoEn,
+        });
+      } catch (error) {
+        console.error(
+          "No se pudo guardar la alerta de salida del recolector:",
+          error.message || error
+        );
+      }
+
       try {
         const admins = await Admin.find({ status: true })
           .select("_id")
@@ -629,7 +655,7 @@ const actualizarUbicacionRecolector = async (req, res) => {
             longitude,
             accuracyMeters: accuracy,
             capturedAt: capturedAt?.toISOString() ?? "",
-            state: estadoGeografico,
+            state,
           },
         });
       } catch (error) {

@@ -2,8 +2,6 @@ import mongoose from "mongoose";
 import { unlink } from "node:fs/promises";
 import Donacion from "../models/Donacion.js";
 import { isBlank } from "../utils/validation.js";
-import { fetchEmbedding, cosineSimilarity } from "./ai_controller.js";
-import AiEmbedding from "../models/AiEmbedding.js";
 import Campana from "../models/Campana.js";
 import Recolector from "../models/Recolector.js";
 import { resolveDonationCategory } from "../utils/categoryCatalog.js";
@@ -281,9 +279,6 @@ const parseMetadata = (value) => {
   }
   return {};
 };
-const escapeRegex = (str = "") =>
-  str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 const validateCategoryQuantity = (metadata, category) => {
   const quantity = metadata?.metadata?.cantidad;
   if (quantity === undefined) return;
@@ -434,48 +429,6 @@ const crearDonacion = async (req, res) => {
     if (!req.files?.imagen) {
       return res.status(400).json({ msg: "Debes adjuntar una foto del bien donado" });
     }
-    const descNorm = String(descripcion || "").trim();
-    if (descNorm) {
-      const dup = await Donacion.findOne({
-        donante: user._id,
-        descripcion: { $regex: `^${escapeRegex(descNorm)}$`, $options: "i" },
-      });
-      if (dup) {
-        return res.status(409).json({ msg: "Ya registraste una donación con esa descripción. Modifícala para continuar." });
-      }
-    }
-
-    let pendingEmbedding;
-    if (descNorm.length >= 3) {
-      try {
-        const { vector, model } = await fetchEmbedding(descNorm);
-        const threshold = descNorm.length <= 5 ? 0.95 : descNorm.length <= 15 ? 0.85 : 0.8;
-        const existentes = await AiEmbedding.find({ model, "meta.donanteId": String(user._id) }).lean();
-        const similares = existentes
-          .map((doc) => {
-            const score = cosineSimilarity(vector, doc.embedding);
-            return score === null ? null : { score, text: doc.text, donacionId: doc.meta?.donacionId };
-          })
-          .filter(Boolean)
-          .filter((item) => item.score >= threshold)
-          .sort((left, right) => right.score - left.score)
-          .slice(0, 3);
-        if (similares.length) {
-          return res.status(409).json({
-            msg: "Existe una donación muy similar. Ajusta la descripción.",
-            similares: similares.map((item) => ({
-              text: item.text,
-              score: Number(item.score.toFixed(3)),
-              donacionId: item.donacionId,
-            })),
-          });
-        }
-        pendingEmbedding = { vector, model };
-      } catch (error) {
-        console.warn("IA similarity skip:", error?.message || error);
-      }
-    }
-
     imagenSubida = await uploadImage(req.files?.imagen, "donaty/donaciones");
     const { donacion, asignacion } = await createDonationWithAssignment({
       campaignId: campanaDoc._id,
@@ -520,19 +473,6 @@ const crearDonacion = async (req, res) => {
         };
       },
     });
-    if (pendingEmbedding) {
-      try {
-        await AiEmbedding.create({
-          text: descNorm,
-          embedding: pendingEmbedding.vector,
-          model: pendingEmbedding.model,
-          dims: pendingEmbedding.vector.length,
-          meta: { donacionId: String(donacion._id), donanteId: String(user._id) },
-        });
-      } catch (error) {
-        console.warn("No se pudo guardar embedding:", error?.message || error);
-      }
-    }
     publishDonationEvent(req, "donation.created", donacion);
     void notifyAdminsOfNewDonation(donacion);
     void notifyCollectorOfAutomaticAssignment(
@@ -692,17 +632,6 @@ const crearDonacionRecolector = async (req, res) => {
       direccionEntrega,
       telefonoContacto,
     });
-    const descNorm = String(descripcion || "").trim();
-    if (descNorm) {
-      const duplicada = await Donacion.findOne({
-        registradoPorRecolector: user._id,
-        descripcion: { $regex: `^${escapeRegex(descNorm)}$`, $options: "i" },
-      });
-      if (duplicada) {
-        return res.status(409).json({ msg: "Ya registraste una donación con esa descripción. Modifícala para continuar." });
-      }
-    }
-
     imagenSubida = await uploadImage(req.files?.imagen, "donaty/donaciones");
     const { donacion, asignacion } = await createDonationWithAssignment({
       campaignId: campanaDoc._id,
@@ -788,18 +717,20 @@ const listarMisDonaciones = async (req, res) => {
     )];
     const deliveries = campaignIds.length
       ? await EntregaCampana.find({ campana: { $in: campaignIds } })
-        .select("_id campana receptor nombresReceptor apellidosReceptor telefonoReceptor cargoReceptor descripcionBienes fechaEntrega responsablesCampana recolectorPrincipal recolectorPrincipalNombre recolectorPrincipalApellido evidencias donaciones estado createdAt updatedAt")
+        .select("_id campana tipoEntrega puntoRecoleccionRef puntoRecoleccionNombre receptor nombresReceptor apellidosReceptor telefonoReceptor cargoReceptor descripcionBienes fechaEntrega responsablesCampana recolectorPrincipal recolectorPrincipalNombre recolectorPrincipalApellido evidencias donaciones estado createdAt updatedAt")
         .lean()
       : [];
-    const deliveryByCampaign = new Map(
-      deliveries.map((delivery) => [String(delivery.campana), delivery])
-    );
+    const deliveryByDonation = new Map();
+    for (const delivery of deliveries) {
+      for (const entry of delivery.donaciones || []) {
+        const donationId = String(entry.donacion?._id ?? entry.donacion ?? "");
+        if (donationId) deliveryByDonation.set(donationId, delivery);
+      }
+    }
     const serializedItems = await Promise.all(items.map(async (item) => {
       const donation = serializeDonationResponse(item);
-      const campaignDelivery = deliveryByCampaign.get(String(item.campana?._id || ""));
-      const donationHasDelivery = campaignDelivery?.donaciones?.some(
-        (entry) => String(entry.donacion?._id ?? entry.donacion) === String(donation._id)
-      );
+      const campaignDelivery = deliveryByDonation.get(String(donation._id));
+      const donationHasDelivery = Boolean(campaignDelivery);
       const historialEstados = await serializeDonationStatusHistory(
         sortDonationHistory(item.historialEstados)
       );

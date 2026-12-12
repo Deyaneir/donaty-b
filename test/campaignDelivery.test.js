@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import mongoose from "mongoose";
 import {
   buildDeliveryGoodsDescription,
   buildDeliveryInventory,
@@ -18,8 +19,10 @@ import {
   normalizeCampaignResponsibilities,
 } from "../src/controllers/campana_controller.js";
 import {
+  consultarEntregaPunto,
   consultarEntregaGeneral,
   consultarEstadoEntregaGeneral,
+  registrarEntregaGeneral,
 } from "../src/controllers/entrega_campana_controller.js";
 import { listarCampanasAdmin } from "../src/controllers/campana_admin_controller.js";
 import { marcarEntregada } from "../src/controllers/donacion_controller.js";
@@ -34,6 +37,18 @@ const campaign = {
     {
       _id: "point-1",
       nombre: "Punto uno",
+      edificioId: 16,
+      nombreEdificio: "Facultad de Ingeniería",
+      edificio: "16 - Facultad de Ingeniería",
+      piso: "2",
+      aula: "203",
+      descripcion: "Entrada norte",
+      direccion: "Campus principal",
+      referenciasLugar: "Puerta lateral",
+      telefonoContacto: "022222222",
+      latitud: -0.21,
+      longitud: -78.48,
+      horariosAtencion: [{ diaSemana: 1, horaInicio: "08:00", horaFin: "12:00" }],
       recolectores: ["collector-1", "collector-2"],
       responsableRecolector: "collector-1",
     },
@@ -129,13 +144,15 @@ const makeModels = ({
     },
     donationModel: {
       find: () => query(() => donationRecords),
-      updateMany: async (filter) => {
+      updateMany: async (filter, update) => {
         const selected = donationRecords.filter((donation) =>
           filter._id.$in.some((id) => String(id) === String(donation._id))
           && donation.estado === filter.estado
         );
         selected.forEach((donation) => {
           donation.estado = "entregada";
+          donation.historialEstados ||= [];
+          donation.historialEstados.push(update.$push.historialEstados);
         });
         return { matchedCount: selected.length, modifiedCount: selected.length };
       },
@@ -359,6 +376,159 @@ test("a point principal registers one campaign-wide delivery without changing as
   assert.equal(models.saved.length, 1);
   assert.ok(models.donationRecords.every((donation) => donation.estado === "entregada"));
   assert.equal(models.campaignRecord.assignmentVersion, 1);
+});
+
+test("a point delivery is scoped to its point and leaves other donations untouched", async () => {
+  const activeCampaign = {
+    ...structuredClone(campaign),
+    estado: "activa",
+    activa: true,
+    fechaInicio: new Date("2026-01-01T00:00:00.000Z"),
+    fechaFin: new Date("2099-12-31T00:00:00.000Z"),
+  };
+  const models = makeModels({ campaignRecord: activeCampaign });
+  const readiness = await getReadiness(models, { pointId: "point-1" });
+  assert.equal(readiness.campanaFinalizada, false);
+  assert.equal(readiness.puedeRegistrarEntrega, true);
+  assert.equal(readiness.totalDonaciones, 1);
+  assert.equal(readiness.donations[0]._id, "donation-1");
+
+  const delivery = await makeDelivery(models, { pointId: "point-1" });
+
+  assert.equal(delivery.tipoEntrega, "punto");
+  assert.equal(delivery.puntoRecoleccionRef, "point-1");
+  assert.equal(delivery.puntoRecoleccionNombre, "Punto uno");
+  assert.equal(delivery.puntoRecoleccionDatos.edificioId, 16);
+  assert.equal(delivery.puntoRecoleccionDatos.nombre, "Punto uno");
+  assert.equal(delivery.puntoRecoleccionDatos.aula, "203");
+  assert.deepEqual(delivery.donaciones.map((trace) => trace.donacion), ["donation-1"]);
+  assert.deepEqual(delivery.evidencias.map((evidence) => evidence.imagenPublicId), ["evidence-1"]);
+  assert.equal(delivery.productos.length, 1);
+  assert.equal(models.donationRecords[0].estado, "entregada");
+  assert.equal(models.donationRecords[1].estado, "en_entrega");
+  assert.equal(
+    models.donationRecords[0].historialEstados[0].observaciones,
+    "Entrega de punto de recolección"
+  );
+  assert.equal(models.donationRecords[1].historialEstados, undefined);
+  assert.equal(models.campaignRecord.estado, "activa");
+});
+
+test("the point POST endpoint registers its delivery before the campaign ends", async (t) => {
+  const originals = {
+    findCampaign: Campana.findById,
+    updateCampaign: Campana.updateOne,
+    findDonations: Donacion.find,
+    updateDonations: Donacion.updateMany,
+    findDelivery: EntregaCampana.findOne,
+    createDelivery: EntregaCampana.create,
+    findCollector: Recolector.findOne,
+    findClassifications: Clasificacion.find,
+    startSession: mongoose.startSession,
+  };
+  const activeCampaign = {
+    ...structuredClone(campaign),
+    _id: "507f1f77bcf86cd799439011",
+    estado: "activa",
+    activa: true,
+    fechaInicio: new Date("2026-01-01T00:00:00.000Z"),
+    fechaFin: new Date("2099-12-31T00:00:00.000Z"),
+    puntosRecoleccion: campaign.puntosRecoleccion.map((point, index) => index === 0
+      ? {
+          ...point,
+          _id: "507f1f77bcf86cd799439012",
+          recolectores: ["507f1f77bcf86cd799439013", "collector-2"],
+          responsableRecolector: "507f1f77bcf86cd799439013",
+        }
+      : point),
+  };
+  const donationRecords = structuredClone(donations).map((donation, index) =>
+    index === 0
+      ? {
+          ...donation,
+          campana: activeCampaign._id,
+          puntoRecoleccionRef: "507f1f77bcf86cd799439012",
+          clasificacionId: "507f1f77bcf86cd799439014",
+        }
+      : donation
+  );
+  const saved = [];
+  const queryResult = (value) => ({
+    select() { return this; },
+    session() { return this; },
+    lean() { return this; },
+    then(resolve, reject) {
+      return Promise.resolve(value).then(resolve, reject);
+    },
+  });
+  Campana.findById = () => ({
+    select() { return this; },
+    lean: async () => activeCampaign,
+    session() { return this; },
+    then(resolve, reject) {
+      return Promise.resolve(activeCampaign).then(resolve, reject);
+    },
+  });
+  Campana.updateOne = async () => ({ modifiedCount: 1 });
+  Donacion.find = () => queryResult(donationRecords);
+  Donacion.updateMany = async (filter) => {
+    const selected = donationRecords.filter((donation) =>
+      filter._id.$in.some((id) => String(id) === String(donation._id))
+      && donation.estado === filter.estado
+    );
+    selected.forEach((donation) => { donation.estado = "entregada"; });
+    return { modifiedCount: selected.length };
+  };
+  EntregaCampana.findOne = () => queryResult(null);
+  EntregaCampana.create = async ([record]) => {
+    saved.push(record);
+    return [record];
+  };
+  Recolector.findOne = () => queryResult({
+    _id: "507f1f77bcf86cd799439013",
+    nombre: "Ana",
+    apellido: "Recolectora",
+  });
+  Clasificacion.find = () => queryResult([
+    {
+      _id: "507f1f77bcf86cd799439014",
+      campana: activeCampaign._id,
+      puntoRecoleccionRef: "507f1f77bcf86cd799439012",
+      nombre: "Enlatados",
+    },
+  ]);
+  mongoose.startSession = async () => ({
+    async withTransaction(operation) { await operation(); },
+    async endSession() {},
+  });
+  t.after(() => {
+    Campana.findById = originals.findCampaign;
+    Campana.updateOne = originals.updateCampaign;
+    Donacion.find = originals.findDonations;
+    Donacion.updateMany = originals.updateDonations;
+    EntregaCampana.findOne = originals.findDelivery;
+    EntregaCampana.create = originals.createDelivery;
+    Recolector.findOne = originals.findCollector;
+    Clasificacion.find = originals.findClassifications;
+    mongoose.startSession = originals.startSession;
+  });
+  const response = responseStub();
+
+  await registrarEntregaGeneral({
+    user: { _id: "507f1f77bcf86cd799439013", rol: "recolector" },
+    params: {
+      campaignId: "507f1f77bcf86cd799439011",
+      pointId: "507f1f77bcf86cd799439012",
+    },
+    body: { receptor: "Centro de acogida" },
+  }, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.entregaPunto.tipoEntrega, "punto");
+  assert.equal(response.body.entregaPunto.puntoRecoleccion.aula, "203");
+  assert.equal(saved[0].donaciones.length, 1);
+  assert.equal(donationRecords[0].estado, "entregada");
+  assert.equal(donationRecords[1].estado, "en_entrega");
 });
 
 test("delivery keeps repeated donation names as separate rows and totals by classification ID", () => {
@@ -702,10 +872,21 @@ test("delivery rejects existing records and disabled principals", async () => {
   );
 });
 
-test("the delivery model enforces one record per campaign", () => {
+test("delivery records are unique per campaign-wide report or per point", () => {
+  const indexes = EntregaCampana.schema.indexes();
   assert.ok(
-    EntregaCampana.schema.indexes().some(([keys, options]) =>
-      keys.campana === 1 && options.unique === true
+    indexes.some(([keys, options]) =>
+      keys.campana === 1
+      && options.unique === true
+      && options.partialFilterExpression?.tipoEntrega === "general"
+    )
+  );
+  assert.ok(
+    indexes.some(([keys, options]) =>
+      keys.campana === 1
+      && keys.puntoRecoleccionRef === 1
+      && options.unique === true
+      && options.partialFilterExpression?.tipoEntrega === "punto"
     )
   );
 });
@@ -856,6 +1037,112 @@ test("campaign delivery GET route allows donors to reach the ownership-checked c
   assert.ok(deliveryRoute);
   assert.equal(deliveryRoute.route.stack.at(-1).name, "consultarEntregaGeneral");
   assert.equal(deliveryRoute.route.stack.length, 3);
+  const pointDeliveryRoute = campaignRouter.stack.find(
+    (layer) => layer.route?.path === "/:campaignId/puntos/:pointId/entrega"
+      && layer.route.methods.get
+  );
+  assert.ok(pointDeliveryRoute);
+  assert.equal(
+    pointDeliveryRoute.route.stack.at(-1).name,
+    "consultarEntregaPunto"
+  );
+});
+
+test("point delivery GET preserves receiver, point snapshot, inventory, and evidence for the PDF payload", async (t) => {
+  const originals = {
+    findCampaign: Campana.findById,
+    findDelivery: EntregaCampana.findOne,
+  };
+  const campaignId = "507f1f77bcf86cd799439011";
+  const pointId = "507f1f77bcf86cd799439012";
+  const collectorId = "507f1f77bcf86cd799439013";
+  const point = {
+    _id: pointId,
+    nombre: "Punto uno",
+    responsableRecolector: collectorId,
+    recolectores: [collectorId],
+  };
+  const pointSnapshot = {
+    nombre: "Punto uno",
+    edificioId: 16,
+    nombreEdificio: "Facultad de Ingeniería",
+    edificio: "16 - Facultad de Ingeniería",
+    piso: "2",
+    aula: "203",
+    horariosAtencion: [{ diaSemana: 1, horaInicio: "08:00", horaFin: "12:00" }],
+    descripcion: "Entrada norte",
+    estado: "activo",
+    direccion: "Campus principal",
+    referenciasLugar: "Puerta lateral",
+    telefonoContacto: "022222222",
+    latitud: -0.21,
+    longitud: -78.48,
+  };
+  let deliveryFilter;
+  Campana.findById = () => ({
+    select() {
+      return this;
+    },
+    lean: async () => ({ _id: campaignId, nombre: "Campaña", puntosRecoleccion: [point] }),
+  });
+  EntregaCampana.findOne = (filter) => {
+    deliveryFilter = filter;
+    return {
+      populate() {
+        return this;
+      },
+      lean: async () => ({
+        _id: "delivery-point-1",
+        tipoEntrega: "punto",
+        campana: campaignId,
+        puntoRecoleccionRef: pointId,
+        puntoRecoleccionDatos: pointSnapshot,
+        receptor: "Centro de acogida",
+        nombresReceptor: "Nombre",
+        apellidosReceptor: "Ficticio",
+        telefonoReceptor: "0999999999",
+        cargoReceptor: "Coordinadora",
+        descripcionBienes: "Alimentos",
+        fechaEntrega: new Date("2026-03-01T10:00:00.000Z"),
+        evidencias: [{
+          imagenUrl: "https://images.example/point.jpg",
+          imagenPublicId: "private-id",
+          fecha: new Date("2026-03-01T10:00:00.000Z"),
+        }],
+        productos: [{ nombreBien: "Atún", cantidad: 4 }],
+        donaciones: [{ donacion: "donation-point-1" }],
+      }),
+    };
+  };
+  const response = responseStub();
+  t.after(() => {
+    Campana.findById = originals.findCampaign;
+    EntregaCampana.findOne = originals.findDelivery;
+  });
+
+  await consultarEntregaPunto({
+    user: { _id: collectorId, rol: "recolector" },
+    params: { campaignId, pointId },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(deliveryFilter, {
+    campana: campaignId,
+    puntoRecoleccionRef: pointId,
+    tipoEntrega: "punto",
+  });
+  assert.equal(response.body.tipoEntrega, "punto");
+  assert.equal(response.body.puntoRecoleccion.edificioId, 16);
+  assert.equal(response.body.puntoRecoleccion.aula, "203");
+  assert.equal(response.body.puntoRecoleccion.horariosAtencion[0].horaInicio, "08:00");
+  assert.equal(response.body.entrega.nombresReceptor, "Nombre");
+  assert.equal(response.body.entrega.apellidosReceptor, "Ficticio");
+  assert.equal(response.body.entrega.telefonoReceptor, "0999999999");
+  assert.equal(response.body.entrega.cargoReceptor, "Coordinadora");
+  assert.equal(response.body.entrega.descripcionBienes, "Alimentos");
+  assert.equal(response.body.productos[0].nombreBien, "Atún");
+  assert.equal(response.body.evidencias[0].imagenUrl, "https://images.example/point.jpg");
+  assert.equal(response.body.evidencias[0].imagenPublicId, undefined);
 });
 
 test("admin campaign list exposes whether a general delivery is registered", async () => {

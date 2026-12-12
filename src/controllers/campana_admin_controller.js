@@ -30,6 +30,7 @@ import {
   getCampaignDeliveryReadiness,
   isCampaignFinished,
 } from "../services/campaignDelivery.js";
+import { buildGeneralDeliveryFilter } from "../utils/campaignDeliveryScope.js";
 import {
   buildCampaignHistoryFilter,
   buildCollectorDonationFilter,
@@ -238,7 +239,9 @@ const listarCampanasAdmin = async (_req, res) => {
         { $match: { campana: { $ne: null } } },
         { $group: { _id: "$campana", total: { $sum: 1 } } },
       ]),
-      EntregaCampana.find().select("_id campana").lean(),
+      EntregaCampana.find(buildGeneralDeliveryFilter())
+        .select("_id campana")
+        .lean(),
     ]);
 
     const porCampana = new Map(conteos.map((c) => [String(c._id), c.total]));
@@ -412,7 +415,9 @@ const donacionesDeCampana = async (req, res) => {
         .populate("donante", "nombre apellido email telefono")
         .populate("recolector", "nombre apellido")
         .populate("registradoPorRecolector", "nombre apellido"),
-      collectorRole ? Promise.resolve(null) : EntregaCampana.findOne({ campana: id })
+      collectorRole ? Promise.resolve(null) : EntregaCampana.findOne(
+        buildGeneralDeliveryFilter({ campana: id })
+      )
         .populate("recolectorPrincipal", "nombre apellido email")
         .populate("donaciones.donacion", "nombreBien categoria subcategoria metadata estado")
         .populate("donaciones.recolectorAsignado", "nombre apellido")
@@ -549,9 +554,10 @@ const listarHistorialCampanas = async (req, res) => {
     }
     const campaignIds = campaigns.map((campaign) => campaign._id);
     const deliveredCampaignIds = campaignIds.length
-      ? new Set((await EntregaCampana.distinct("campana", {
-          campana: { $in: campaignIds },
-        })).map(String))
+      ? new Set((await EntregaCampana.distinct(
+          "campana",
+          buildGeneralDeliveryFilter({ campana: { $in: campaignIds } })
+        )).map(String))
       : new Set();
     const assignedCollectorIds = donorRole ? [] : [...new Set(
       campaigns.flatMap((campaign) => [
@@ -813,7 +819,7 @@ const listarHistorialDonacionesRecolector = async (req, res) => {
 
     const items = await Donacion.find(donationFilter)
       .select(
-        "_id campana donante donanteExterno nombreDonante recolector periodoAcademico tipo createdAt fechaRegistro cantidad nombreBien categoria categoriaRef subcategoria descripcion metadata productosClasificados estado entregas evidencias puntoRecoleccionRef"
+        "_id campana donante donanteExterno nombreDonante recolector periodoAcademico tipo createdAt fechaRegistro cantidad nombreBien imagenUrl categoria categoriaRef subcategoria descripcion metadata productosClasificados estado entregas evidencias puntoRecoleccionRef"
       )
       .sort({ createdAt: -1 })
       .populate("donante", "nombre apellido")

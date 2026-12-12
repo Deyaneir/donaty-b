@@ -12,6 +12,13 @@ const serializeCampaignDeliveryForDonor = (delivery, campaignId = null) => {
   return {
     registrada: true,
     _id: delivery._id,
+    ...(delivery.tipoEntrega === "punto"
+      ? {
+          tipoEntrega: "punto",
+          puntoRecoleccionRef: delivery.puntoRecoleccionRef ?? null,
+          puntoRecoleccionNombre: delivery.puntoRecoleccionNombre || "",
+        }
+      : {}),
     campana: delivery.campana?._id ?? delivery.campana ?? campaignId,
     receptor: delivery.receptor,
     nombresReceptor: delivery.nombresReceptor || "",
