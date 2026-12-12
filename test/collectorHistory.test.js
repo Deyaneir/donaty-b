@@ -167,7 +167,14 @@ test("collector campaign availability follows publication and calendar dates", (
 test("donation history filters use current assignment for collectors and assignment history for admins", () => {
   assert.deepEqual(
     buildCollectorDonationFilter("campaign-1", "collector-1"),
-    { campana: "campaign-1", tipo: "fisica", recolector: "collector-1" }
+    {
+      campana: "campaign-1",
+      tipo: "fisica",
+      $or: [
+        { recolector: "collector-1" },
+        { "historialEstados.responsable": "collector-1" },
+      ],
+    }
   );
   assert.deepEqual(
     buildCollectorDonationFilter("campaign-1", "collector-1", {
@@ -180,6 +187,7 @@ test("donation history filters use current assignment for collectors and assignm
         { recolector: "collector-1" },
         { "historialRecolectores.recolectorAnterior": "collector-1" },
         { "historialRecolectores.recolectorNuevo": "collector-1" },
+        { "historialEstados.responsable": "collector-1" },
       ],
     }
   );

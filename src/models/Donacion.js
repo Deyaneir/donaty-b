@@ -252,6 +252,7 @@ const donacionSchema = new Schema(
         "clasificada",
         "en_entrega",
         "entregada",
+        "no_recolectada",
         "cancelada",
         "devolucion",
         "devuelta",

@@ -24,6 +24,7 @@ import {
   solicitarDevolucion,
   confirmarDevolucion,
   actualizarEstado,
+  marcarNoRecolectada,
   listarDonacionesPublic,
   leerDonacionQR,
   actualizarMiDonacion,
@@ -85,6 +86,7 @@ router.delete(
 
 // Administrador.
 router.get("/", requireRole("admin"), listarDonaciones);
+router.patch("/:id/no-recolectada", requireRole("admin"), marcarNoRecolectada);
 router.patch("/:id/estado", requireRole("admin"), rejectClosedCampaignMutation("donation"), actualizarEstado);
 router.delete("/:id/admin", requireRole("admin"), rejectClosedCampaignMutation("donation"), eliminarDonacionAdmin);
 

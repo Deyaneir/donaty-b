@@ -8,7 +8,12 @@ import { isCampaignFinished } from "./campaignDelivery.js";
 import { isCampaignAvailableNow } from "../utils/campaignSchedule.js";
 import { buildGeneralDeliveryFilter } from "../utils/campaignDeliveryScope.js";
 
-const TERMINAL_DONATION_STATES = ["cancelada", "entregada", "devuelta"];
+const TERMINAL_DONATION_STATES = [
+  "cancelada",
+  "entregada",
+  "devuelta",
+  "no_recolectada",
+];
 
 const assignmentError = (message, statusCode = 409) =>
   Object.assign(new Error(message), { statusCode });

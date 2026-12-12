@@ -34,6 +34,7 @@ const normalizeDonationState = (state) =>
 const EXCLUDED_DELIVERY_STATES = new Set([
   "rechazada",
   "rechazado",
+  "norecolectada",
   "cancelada",
   "cancelado",
   "eliminada",

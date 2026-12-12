@@ -20,6 +20,7 @@ const ESTADOS = [
   "clasificada",
   "en_entrega",
   "entregada",
+  "no_recolectada",
   "devolucion",
   "devuelta",
   "cancelada",

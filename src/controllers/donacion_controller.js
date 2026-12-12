@@ -2055,6 +2055,86 @@ const actualizarEstado = async (req, res) => {
   }
 };
 
+const marcarNoRecolectada = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ msg: `ID inválido: ${id}` });
+    }
+
+    const donacion = await Donacion.findById(id);
+    if (!donacion) {
+      return res.status(404).json({ msg: "Donación no encontrada" });
+    }
+    if (!donacion.campana) {
+      return res.status(409).json({
+        msg: "Solo se puede marcar como no recolectada una donación de campaña",
+      });
+    }
+
+    const campana = await Campana.findById(donacion.campana)
+      .select("estado fechaFin horaFin");
+    if (!campana) {
+      return res.status(404).json({ msg: "La campaña de la donación no existe" });
+    }
+    if (!isCampaignFinished(campana)) {
+      return res.status(409).json({
+        msg: "La campaña todavía no ha finalizado",
+      });
+    }
+    if (donacion.estado === "no_recolectada") {
+      return res.status(200).json(donacion);
+    }
+    if (!["pendiente", "asignada", "pendiente_recoleccion"].includes(donacion.estado)) {
+      return res.status(409).json({
+        msg: "Solo se puede marcar una donación que todavía no haya sido recolectada",
+      });
+    }
+
+    const previousStatus = donacion.estado;
+    const updatedDonation = await Donacion.findOneAndUpdate(
+      {
+        _id: id,
+        estado: { $in: ["pendiente", "asignada", "pendiente_recoleccion"] },
+      },
+      {
+        $set: { estado: "no_recolectada" },
+        $push: {
+          historialEstados: statusHistoryEntry(
+            "no_recolectada",
+            req.user,
+            "La campaña finalizó y no se registró la recolección."
+          ),
+        },
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updatedDonation) {
+      const currentDonation = await Donacion.findById(id);
+      if (!currentDonation) {
+        return res.status(404).json({ msg: "Donación no encontrada" });
+      }
+      if (currentDonation.estado === "no_recolectada") {
+        return res.status(200).json(currentDonation);
+      }
+      return res.status(409).json({
+        msg: "Solo se puede marcar una donación que todavía no haya sido recolectada",
+      });
+    }
+    void notifyDonationStatusChange(
+      updatedDonation,
+      previousStatus,
+      "no_recolectada",
+      req.user
+    );
+
+    return res.status(200).json(updatedDonation);
+  } catch (error) {
+    console.error("Error al marcar la donación como no recolectada:", error);
+    return res.status(500).json({ msg: "No se pudo actualizar el estado de la donación" });
+  }
+};
+
 /* ===========================
    ✅ AGREGADO: Donante edita SU donación
    =========================== */
@@ -2329,6 +2409,7 @@ export {
   solicitarDevolucion,
   confirmarDevolucion,
   actualizarEstado,
+  marcarNoRecolectada,
 
   // ✅ AGREGADO
   actualizarMiDonacion,

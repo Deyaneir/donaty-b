@@ -7,6 +7,7 @@ const DONATION_STATUS_LABELS = {
   clasificada: "Clasificada",
   en_entrega: "En entrega",
   entregada: "Entregada",
+  no_recolectada: "No recolectada",
   cancelada: "Cancelada",
   devolucion: "Devolución",
   devuelta: "Devuelta",

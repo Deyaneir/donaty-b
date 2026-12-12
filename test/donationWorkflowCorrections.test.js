@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import mongoose from "mongoose";
+import Admin from "../src/models/Admin.js";
 import Campana from "../src/models/Campana.js";
 import ChatConversation from "../src/models/ChatConversation.js";
 import Donacion from "../src/models/Donacion.js";
 import EntregaCampana from "../src/models/EntregaCampana.js";
 import Recolector from "../src/models/Recolector.js";
-import { donacionesDeCampana } from "../src/controllers/campana_admin_controller.js";
+import {
+  donacionesDeCampana,
+  listarHistorialDonacionesRecolector,
+} from "../src/controllers/campana_admin_controller.js";
 import { asignarDonacionAdmin } from "../src/controllers/donacion_admin_controller.js";
-import { resolveDonationRegistrationError } from "../src/controllers/donacion_controller.js";
+import {
+  marcarNoRecolectada,
+  resolveDonationRegistrationError,
+} from "../src/controllers/donacion_controller.js";
 
 const makeResponse = () => ({
   statusCode: null,
@@ -127,6 +134,56 @@ test("campaign donation listing limits collectors to their assigned pickup point
     EntregaCampana.findOne = originals.findDelivery;
     Recolector.findOne = originals.findCollector;
   }
+});
+
+test("campaign donation status filter accepts returned and not-collected states", async (t) => {
+  const originals = {
+    findCampaign: Campana.findById,
+    findDonations: Donacion.find,
+    findDelivery: EntregaCampana.findOne,
+    collectorExists: Recolector.exists,
+  };
+  const campaignId = "507f1f77bcf86cd799439011";
+  const collectorId = "507f1f77bcf86cd799439012";
+  let observedFilter;
+  Campana.findById = () => makeQuery({
+    _id: campaignId,
+    nombre: "Campaña",
+    periodoAcademico: "2025-A",
+    puntosRecoleccion: [],
+  });
+  Recolector.exists = async () => ({ _id: collectorId });
+  Donacion.find = (filter) => {
+    observedFilter = filter;
+    return makeQuery([]);
+  };
+  EntregaCampana.findOne = () => makeQuery(null);
+  t.after(() => {
+    Campana.findById = originals.findCampaign;
+    Donacion.find = originals.findDonations;
+    EntregaCampana.findOne = originals.findDelivery;
+    Recolector.exists = originals.collectorExists;
+  });
+
+  const response = makeResponse();
+  await listarHistorialDonacionesRecolector({
+    params: { id: campaignId },
+    query: { estado: "devuelto", recolectorId: collectorId },
+    user: { rol: "admin" },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(observedFilter.estado, { $in: ["devuelta", "devuelto"] });
+
+  const noCollectedResponse = makeResponse();
+  await listarHistorialDonacionesRecolector({
+    params: { id: campaignId },
+    query: { estado: "no_recolectada", recolectorId: collectorId },
+    user: { rol: "admin" },
+  }, noCollectedResponse);
+
+  assert.equal(noCollectedResponse.statusCode, 200);
+  assert.equal(observedFilter.estado, "no_recolectada");
 });
 
 test("admin reassignment preserves the current stage and records each reassignment state", async () => {
@@ -251,4 +308,98 @@ test("collector registration errors return field validation details with a clien
     statusCode: 409,
     message: "Punto fuera de campaña",
   });
+});
+
+test("admin marks a pending campaign donation not collected after campaign closure", async (t) => {
+  const donationId = "507f1f77bcf86cd799439031";
+  const campaignId = "507f1f77bcf86cd799439032";
+  const adminId = "507f1f77bcf86cd799439033";
+  const donation = {
+    _id: donationId,
+    campana: campaignId,
+    estado: "asignada",
+    historialEstados: [],
+    async save() {
+      this.saved = true;
+    },
+  };
+  const originals = {
+    findDonation: Donacion.findById,
+    updateDonation: Donacion.findOneAndUpdate,
+    findCampaign: Campana.findById,
+    findAdmins: Admin.find,
+  };
+  Donacion.findById = async () => donation;
+  Donacion.findOneAndUpdate = async (filter, update) => {
+    assert.deepEqual(filter.estado, {
+      $in: ["pendiente", "asignada", "pendiente_recoleccion"],
+    });
+    donation.estado = update.$set.estado;
+    donation.historialEstados.push(update.$push.historialEstados);
+    donation.saved = true;
+    return donation;
+  };
+  Campana.findById = () => makeQuery({ estado: "finalizada" });
+  Admin.find = () => makeQuery([]);
+  t.after(() => {
+    Donacion.findById = originals.findDonation;
+    Donacion.findOneAndUpdate = originals.updateDonation;
+    Campana.findById = originals.findCampaign;
+    Admin.find = originals.findAdmins;
+  });
+
+  const response = makeResponse();
+  await marcarNoRecolectada({
+    params: { id: donationId },
+    user: { _id: adminId, rol: "admin" },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(donation.estado, "no_recolectada");
+  assert.equal(donation.saved, true);
+  assert.equal(donation.historialEstados.length, 1);
+  assert.equal(donation.historialEstados[0].estado, "no_recolectada");
+  assert.equal(donation.historialEstados[0].responsable, adminId);
+  assert.equal(
+    donation.historialEstados[0].observaciones,
+    "La campaña finalizó y no se registró la recolección."
+  );
+});
+
+test("admin cannot mark a donation not collected before its campaign ends", async (t) => {
+  const donation = {
+    _id: "507f1f77bcf86cd799439034",
+    campana: "507f1f77bcf86cd799439035",
+    estado: "pendiente",
+    historialEstados: [],
+    async save() {
+      this.saved = true;
+    },
+  };
+  const originals = {
+    findDonation: Donacion.findById,
+    updateDonation: Donacion.findOneAndUpdate,
+    findCampaign: Campana.findById,
+  };
+  Donacion.findById = async () => donation;
+  Donacion.findOneAndUpdate = async () => {
+    donation.saved = true;
+    return donation;
+  };
+  Campana.findById = () => makeQuery({ estado: "activa" });
+  t.after(() => {
+    Donacion.findById = originals.findDonation;
+    Donacion.findOneAndUpdate = originals.updateDonation;
+    Campana.findById = originals.findCampaign;
+  });
+
+  const response = makeResponse();
+  await marcarNoRecolectada({
+    params: { id: donation._id },
+    user: { rol: "admin" },
+  }, response);
+
+  assert.equal(response.statusCode, 409);
+  assert.equal(donation.estado, "pendiente");
+  assert.equal(donation.saved, undefined);
 });

@@ -165,8 +165,15 @@ test("collector detail includes stored historic and current campaign assignments
       },
     ],
   }]);
-  Donacion.countDocuments = async () => 0;
-  Donacion.find = () => queryFor([]);
+  let observedDonationFilter;
+  Donacion.countDocuments = async (filter) => {
+    observedDonationFilter = filter;
+    return 1;
+  };
+  Donacion.find = (filter) => {
+    observedDonationFilter = filter;
+    return queryFor([]);
+  };
   const res = response();
 
   await listHistorialRecolectorDetail({
@@ -175,7 +182,10 @@ test("collector detail includes stored historic and current campaign assignments
   }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.donaciones.total, 0);
+  assert.equal(res.body.donaciones.total, 1);
+  assert.ok(observedDonationFilter.$or.some((condition) =>
+    String(condition["historialEstados.responsable"]) === collectorId
+  ));
   assert.equal(res.body.campanas.length, 2);
   const historical = res.body.campanas.find((item) =>
     String(item.puntoRecoleccion._id) === oldPointId
@@ -455,10 +465,22 @@ test("donation trace includes evidence, delivery photos, and recorded status tra
     _id: donationId,
     tipo: "fisica",
     estado: "recolectada",
+    donante: {
+      _id: "672a3c4d5e6f708192a3c4c6",
+      nombre: "Ana",
+      apellido: "Donante",
+    },
     campana: { _id: campaignId, puntosRecoleccion: [] },
     historialEstados: [
       { estado: "asignada", fecha: new Date("2025-01-01T10:00:00Z") },
       { estado: "recolectada", fecha: new Date("2025-01-02T10:00:00Z") },
+      {
+        estado: "devuelto",
+        responsable: collectorId,
+        rolResponsable: "recolector",
+        fecha: new Date("2025-01-03T10:00:00Z"),
+        observaciones: "La persona beneficiaria no recibió el bien",
+      },
     ],
     historialRecolectores: [],
     evidencias: [{
@@ -503,20 +525,34 @@ test("donation trace includes evidence, delivery photos, and recorded status tra
       fecha: new Date("2025-01-03T10:00:00Z"),
     }],
   });
-  Recolector.find = () => queryFor([]);
+  Recolector.find = () => queryFor([{
+    _id: collectorId,
+    nombre: "Recolector",
+    apellido: "Ejemplo",
+  }]);
   const res = response();
 
   await listDonationTrace({ params: { donacionId: donationId } }, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.historialEstados.length, 2);
+  assert.equal(res.body.historialEstados.length, 3);
   assert.equal(res.body.historialEstados[0].estadoAnterior, null);
   assert.equal(res.body.historialEstados[0].estadoNuevo, "asignada");
   assert.equal(res.body.historialEstados[1].estadoAnterior, "asignada");
   assert.equal(res.body.historialEstados[1].estadoNuevo, "recolectada");
+  assert.equal(res.body.historialEstados[2].estadoNuevo, "devuelto");
+  assert.equal(
+    res.body.historialEstados[2].usuarioResponsable.nombre,
+    "Recolector"
+  );
   assert.equal(res.body.donacion.evidencias[0].id, "evidence-id");
   assert.equal(res.body.donacion.evidencias[0].etapa, "recepcion");
   assert.equal(res.body.donacion.evidencias[0].recolector.nombre, "Recolector");
+  assert.deepEqual(res.body.donacion.donante, {
+    _id: "672a3c4d5e6f708192a3c4c6",
+    nombre: "Ana",
+    apellido: "Donante",
+  });
   assert.equal(res.body.donacion.entrega.individual[0].id, "individual-delivery-id");
   assert.equal(
     res.body.donacion.entrega.individual[0].evidencias[0].imagenUrl,

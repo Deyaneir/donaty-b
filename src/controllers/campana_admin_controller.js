@@ -820,10 +820,12 @@ const listarHistorialDonacionesRecolector = async (req, res) => {
     }
     if (req.query?.estado !== undefined) {
       const state = String(req.query.estado).trim().toLowerCase();
-      if (!["pendiente", "asignada", "pendiente_recoleccion", "recolectada", "clasificada", "en_entrega", "entregada", "cancelada", "devolucion", "devuelta"].includes(state)) {
+      if (!["pendiente", "asignada", "pendiente_recoleccion", "recolectada", "clasificada", "en_entrega", "entregada", "no_recolectada", "cancelada", "devolucion", "devuelta", "devuelto"].includes(state)) {
         return res.status(400).json({ msg: "Estado de donación inválido" });
       }
-      donationFilter.estado = state;
+      donationFilter.estado = ["devuelta", "devuelto"].includes(state)
+        ? { $in: ["devuelta", "devuelto"] }
+        : state;
     }
     if (req.query?.periodoAcademico !== undefined) {
       const period = String(req.query.periodoAcademico).trim();

@@ -19,6 +19,7 @@ const DONATION_STATES = [
   "clasificada",
   "en_entrega",
   "entregada",
+  "no_recolectada",
   "cancelada",
   "devolucion",
   "devuelta",
@@ -335,6 +336,12 @@ const collectorDonationStatsLookup = {
                   { $ifNull: ["$historialRecolectores.recolectorNuevo", []] },
                 ],
               },
+              {
+                $in: [
+                  "$$collectorId",
+                  { $ifNull: ["$historialEstados.responsable", []] },
+                ],
+              },
             ],
           },
         },
@@ -632,6 +639,15 @@ const donationCard = (donation, campaignDelivery) => {
     fechaRegistro: donation.fechaRegistro ?? donation.createdAt ?? null,
     estado: donation.estado,
     estadoLabel: donationStatusLabel(donation.estado),
+    donante: donation.donante
+      ? {
+          _id: donation.donante._id ?? donation.donante,
+          nombre: donation.donante.nombre ?? null,
+          apellido: donation.donante.apellido ?? null,
+        }
+      : null,
+    donanteExterno: donation.donanteExterno ?? null,
+    nombreDonante: donation.nombreDonante ?? "",
     campana: campaign
       ? {
           _id: campaign._id,
@@ -772,6 +788,7 @@ const getCollectorCampaigns = async (collectorId) => {
       { registradoPorRecolector: collectorId },
       { "historialRecolectores.recolectorAnterior": collectorId },
       { "historialRecolectores.recolectorNuevo": collectorId },
+      { "historialEstados.responsable": collectorId },
     ],
   });
   const campaigns = await Campana.find({
@@ -863,6 +880,7 @@ const listHistorialRecolectorDetail = async (req, res) => {
         { registradoPorRecolector: collectorId },
         { "historialRecolectores.recolectorAnterior": collectorId },
         { "historialRecolectores.recolectorNuevo": collectorId },
+        { "historialEstados.responsable": collectorId },
       ],
     };
     const [totalDonaciones, donaciones] = await Promise.all([

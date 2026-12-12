@@ -1,4 +1,9 @@
-const TERMINAL_DONATION_STATES = new Set(["entregada", "cancelada", "devuelta"]);
+const TERMINAL_DONATION_STATES = new Set([
+  "entregada",
+  "cancelada",
+  "devuelta",
+  "no_recolectada",
+]);
 
 const getDonationRoomAccess = (user, donation, mode = "read") => {
   if (!user || !donation) return { ok: false, status: 401, msg: "No autenticado" };

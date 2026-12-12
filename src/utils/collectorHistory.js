@@ -122,9 +122,15 @@ const buildCollectorDonationFilter = (
           { recolector: collectorId },
           { "historialRecolectores.recolectorAnterior": collectorId },
           { "historialRecolectores.recolectorNuevo": collectorId },
+          { "historialEstados.responsable": collectorId },
         ],
       }
-    : { recolector: collectorId }),
+    : {
+        $or: [
+          { recolector: collectorId },
+          { "historialEstados.responsable": collectorId },
+        ],
+      }),
 });
 
 const buildPendingCollectorDonationFilter = ({
