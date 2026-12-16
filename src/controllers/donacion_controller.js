@@ -2058,6 +2058,8 @@ const actualizarEstado = async (req, res) => {
 const marcarNoRecolectada = async (req, res) => {
   try {
     const { id } = req.params;
+    const actor = req.user || req.donanteHeader;
+    const actorRole = String(actor?.rol || "").toLowerCase();
     const rawObservation = req.body?.observaciones;
     if (
       rawObservation !== undefined
@@ -2079,6 +2081,17 @@ const marcarNoRecolectada = async (req, res) => {
     const donacion = await Donacion.findById(id);
     if (!donacion) {
       return res.status(404).json({ msg: "Donación no encontrada" });
+    }
+    if (
+      actorRole !== "admin"
+      && (
+        actorRole !== "recolector"
+        || String(donacion.recolector?._id ?? donacion.recolector ?? "") !== String(actor?._id ?? "")
+      )
+    ) {
+      return res.status(403).json({
+        msg: "Solo el administrador o el recolector asignado puede marcar esta donación como no recolectada",
+      });
     }
     if (!donacion.campana) {
       return res.status(409).json({
@@ -2116,7 +2129,7 @@ const marcarNoRecolectada = async (req, res) => {
         $push: {
           historialEstados: statusHistoryEntry(
             "no_recolectada",
-            req.user,
+            actor,
             observation
           ),
         },
@@ -2139,7 +2152,7 @@ const marcarNoRecolectada = async (req, res) => {
       updatedDonation,
       previousStatus,
       "no_recolectada",
-      req.user
+      actor
     );
 
     return res.status(200).json(updatedDonation);

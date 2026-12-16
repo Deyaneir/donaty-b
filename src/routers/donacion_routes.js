@@ -86,7 +86,11 @@ router.delete(
 
 // Administrador.
 router.get("/", requireRole("admin"), listarDonaciones);
-router.patch("/:id/no-recolectada", requireRole("admin"), marcarNoRecolectada);
+router.patch(
+  "/:id/no-recolectada",
+  requireRole("admin", "recolector"),
+  marcarNoRecolectada
+);
 router.patch("/:id/estado", requireRole("admin"), rejectClosedCampaignMutation("donation"), actualizarEstado);
 router.delete("/:id/admin", requireRole("admin"), rejectClosedCampaignMutation("donation"), eliminarDonacionAdmin);
 

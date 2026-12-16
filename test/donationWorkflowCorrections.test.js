@@ -367,6 +367,85 @@ test("admin marks a pending campaign donation not collected after campaign closu
   );
 });
 
+test("assigned collector can mark a pending campaign donation not collected after closure", async (t) => {
+  const donationId = "507f1f77bcf86cd799439036";
+  const campaignId = "507f1f77bcf86cd799439037";
+  const collectorId = "507f1f77bcf86cd799439038";
+  const donation = {
+    _id: donationId,
+    campana: campaignId,
+    recolector: collectorId,
+    estado: "pendiente_recoleccion",
+    historialEstados: [],
+  };
+  const originals = {
+    findDonation: Donacion.findById,
+    updateDonation: Donacion.findOneAndUpdate,
+    findCampaign: Campana.findById,
+    findAdmins: Admin.find,
+  };
+  Donacion.findById = async () => donation;
+  Donacion.findOneAndUpdate = async (_filter, update) => {
+    donation.estado = update.$set.estado;
+    donation.historialEstados.push(update.$push.historialEstados);
+    return donation;
+  };
+  Campana.findById = () => makeQuery({ estado: "finalizada" });
+  Admin.find = () => makeQuery([]);
+  t.after(() => {
+    Donacion.findById = originals.findDonation;
+    Donacion.findOneAndUpdate = originals.updateDonation;
+    Campana.findById = originals.findCampaign;
+    Admin.find = originals.findAdmins;
+  });
+
+  const response = makeResponse();
+  await marcarNoRecolectada({
+    params: { id: donationId },
+    body: { observaciones: "No se encontró al donante." },
+    user: { _id: collectorId, rol: "recolector" },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(donation.estado, "no_recolectada");
+  assert.equal(donation.historialEstados[0].responsable, collectorId);
+  assert.equal(
+    donation.historialEstados[0].observaciones,
+    "No se encontró al donante."
+  );
+});
+
+test("collector cannot mark another collector's donation as not collected", async (t) => {
+  const donation = {
+    _id: "507f1f77bcf86cd799439039",
+    campana: "507f1f77bcf86cd799439040",
+    recolector: "507f1f77bcf86cd799439041",
+    estado: "pendiente_recoleccion",
+    historialEstados: [],
+  };
+  const originalFindDonation = Donacion.findById;
+  const originalFindCampaign = Campana.findById;
+  Donacion.findById = async () => donation;
+  Campana.findById = () => {
+    assert.fail("Una solicitud no autorizada no debe consultar ni modificar la campaña");
+  };
+  t.after(() => {
+    Donacion.findById = originalFindDonation;
+    Campana.findById = originalFindCampaign;
+  });
+
+  const response = makeResponse();
+  await marcarNoRecolectada({
+    params: { id: donation._id },
+    body: { observaciones: "No recolectada." },
+    user: { _id: "507f1f77bcf86cd799439042", rol: "recolector" },
+  }, response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(donation.estado, "pendiente_recoleccion");
+  assert.equal(donation.historialEstados.length, 0);
+});
+
 test("admin cannot save an invalid or overlong no-collected observation", async () => {
   for (const observaciones of [[], "x".repeat(1001)]) {
     const response = makeResponse();
