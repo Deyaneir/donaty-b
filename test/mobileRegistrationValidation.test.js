@@ -25,6 +25,18 @@ test("validates and normalizes all mobile registration profile fields", () => {
   assert.ok(result.profile.fechaNacimiento instanceof Date);
 });
 
+test("keeps a valid selected residence marker with the mobile profile", () => {
+  const result = validateMobileRegistrationProfile({
+    ...validProfile,
+    latitudResidencia: "-0.210145",
+    longitudResidencia: "-78.488712",
+  });
+
+  assert.equal(result.error, undefined);
+  assert.equal(result.profile.latitudResidencia, -0.210145);
+  assert.equal(result.profile.longitudResidencia, -78.488712);
+});
+
 test("rejects incomplete profile, invalid birth date, missing consent, and incomplete affiliation", () => {
   assert.match(
     validateMobileRegistrationProfile({ ...validProfile, sector: " " }).error,
@@ -51,5 +63,31 @@ test("rejects incomplete profile, invalid birth date, missing consent, and incom
       asociacionEstudiantil: "Asociación",
     }).error,
     /cargo/
+  );
+});
+
+test("rejects invalid or incomplete residence coordinates", () => {
+  assert.match(
+    validateMobileRegistrationProfile({
+      ...validProfile,
+      latitudResidencia: 0,
+    }).error,
+    /ambas coordenadas/
+  );
+  assert.match(
+    validateMobileRegistrationProfile({
+      ...validProfile,
+      latitudResidencia: 91,
+      longitudResidencia: 0,
+    }).error,
+    /coordenadas/
+  );
+  assert.match(
+    validateMobileRegistrationProfile({
+      ...validProfile,
+      latitudResidencia: null,
+      longitudResidencia: "",
+    }).error,
+    /coordenadas/
   );
 });

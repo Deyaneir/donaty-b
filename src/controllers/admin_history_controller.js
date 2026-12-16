@@ -653,6 +653,8 @@ const donationCard = (donation, campaignDelivery) => {
           _id: campaign._id,
           nombre: campaign.nombre,
           periodoAcademico: campaign.periodoAcademico ?? null,
+          estado: campaign.estado ?? null,
+          fechaFin: campaign.fechaFin ?? null,
         }
       : null,
     puntoRecoleccion: point

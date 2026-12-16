@@ -1,3 +1,5 @@
+import { validateProfileLocationCoordinates } from "./profileLocationValidation.js";
+
 const requiredProfileFields = [
   "ciudad",
   "sector",
@@ -18,6 +20,9 @@ const isValidBirthDate = (value) => {
 };
 
 const validateMobileRegistrationProfile = (body = {}) => {
+  const location = validateProfileLocationCoordinates(body);
+  if (location.error) return { error: location.error };
+
   const required = requiredProfileFields.filter((field) =>
     typeof body[field] !== "string" || !body[field].trim()
   );
@@ -52,6 +57,7 @@ const validateMobileRegistrationProfile = (body = {}) => {
     profile: {
       ciudad: body.ciudad.trim(),
       sector: body.sector.trim(),
+      ...location.coordinates,
       fechaNacimiento: new Date(`${body.fechaNacimiento}T00:00:00.000Z`),
       universidad: body.universidad.trim(),
       carrera: body.carrera.trim(),

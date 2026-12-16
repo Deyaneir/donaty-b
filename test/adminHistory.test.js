@@ -230,7 +230,7 @@ test("donor listing applies combined donation filters in the database and return
       campanaId: "672a3c4d5e6f708192a3c4c1",
       periodoAcademico: "2025-A",
       tipo: "fisica",
-      estado: "entregada",
+      estado: "no_recolectada",
       fechaDesde: "2025-01-01",
       fechaHasta: "2025-01-31",
       page: "2",
@@ -250,7 +250,7 @@ test("donor listing applies combined donation filters in the database and return
     stage.$match?.tipo
   ).$match;
   assert.equal(donationMatch.tipo, "fisica");
-  assert.equal(donationMatch.estado, "entregada");
+  assert.equal(donationMatch.estado, "no_recolectada");
   assert.equal(donationMatch.campana.toString(), "672a3c4d5e6f708192a3c4c1");
   assert.ok(donationMatch.$and);
 });
@@ -470,7 +470,14 @@ test("donation trace includes evidence, delivery photos, and recorded status tra
       nombre: "Ana",
       apellido: "Donante",
     },
-    campana: { _id: campaignId, puntosRecoleccion: [] },
+    campana: {
+      _id: campaignId,
+      nombre: "Campaña finalizada",
+      periodoAcademico: "2025-A",
+      estado: "finalizada",
+      fechaFin: new Date("2025-01-31T23:59:59Z"),
+      puntosRecoleccion: [],
+    },
     historialEstados: [
       { estado: "asignada", fecha: new Date("2025-01-01T10:00:00Z") },
       { estado: "recolectada", fecha: new Date("2025-01-02T10:00:00Z") },
@@ -553,6 +560,11 @@ test("donation trace includes evidence, delivery photos, and recorded status tra
     nombre: "Ana",
     apellido: "Donante",
   });
+  assert.equal(res.body.donacion.campana.estado, "finalizada");
+  assert.equal(
+    res.body.donacion.campana.fechaFin.toISOString(),
+    "2025-01-31T23:59:59.000Z"
+  );
   assert.equal(res.body.donacion.entrega.individual[0].id, "individual-delivery-id");
   assert.equal(
     res.body.donacion.entrega.individual[0].evidencias[0].imagenUrl,

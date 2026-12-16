@@ -2058,6 +2058,20 @@ const actualizarEstado = async (req, res) => {
 const marcarNoRecolectada = async (req, res) => {
   try {
     const { id } = req.params;
+    const rawObservation = req.body?.observaciones;
+    if (
+      rawObservation !== undefined
+      && typeof rawObservation !== "string"
+    ) {
+      return res.status(400).json({ msg: "La observación debe ser texto" });
+    }
+    const observation = String(rawObservation || "").trim()
+      || "La campaña finalizó y no se registró la recolección.";
+    if (observation.length > 1000) {
+      return res.status(400).json({
+        msg: "La observación no puede superar los 1000 caracteres",
+      });
+    }
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ msg: `ID inválido: ${id}` });
     }
@@ -2103,7 +2117,7 @@ const marcarNoRecolectada = async (req, res) => {
           historialEstados: statusHistoryEntry(
             "no_recolectada",
             req.user,
-            "La campaña finalizó y no se registró la recolección."
+            observation
           ),
         },
       },

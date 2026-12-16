@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Donante from "../models/Donante.js";
 import { validateMobileRegistrationProfile } from "../utils/mobileRegistrationValidation.js";
+import { validateProfileLocationCoordinates } from "../utils/profileLocationValidation.js";
 import Admin from "../models/Admin.js";
 import Recolector from "../models/Recolector.js";
 import {
@@ -530,7 +531,15 @@ const perfil = (req, res) => {
 const actualizarPerfil = async (req, res) => {
   try {
     const { id } = req.params;
-    const { nombre, apellido, direccion, telefono, email } = req.body || {};
+    const {
+      nombre,
+      apellido,
+      direccion,
+      telefono,
+      email,
+      ciudad,
+      sector,
+    } = req.body || {};
     const user = req.user || req.donanteHeader;
     if (
       String(user?.rol || "").toLowerCase() !== "donante"
@@ -550,16 +559,33 @@ const actualizarPerfil = async (req, res) => {
         .json({ msg: `No existe el donante con ID ${id}` });
 
     const payload = req.body || {};
-    const allowedFields = ["nombre", "apellido", "direccion", "telefono", "email"];
+    const allowedFields = [
+      "nombre",
+      "apellido",
+      "direccion",
+      "telefono",
+      "email",
+      "ciudad",
+      "sector",
+      "latitudResidencia",
+      "longitudResidencia",
+    ];
     const providedFields = allowedFields.filter((field) =>
       Object.prototype.hasOwnProperty.call(payload, field)
     );
     if (providedFields.length === 0) {
       return res.status(400).json({ msg: "Debes enviar al menos un campo" });
     }
-    const invalidFields = providedFields.filter((field) => isBlank(payload[field]));
+    const invalidFields = providedFields.filter((field) =>
+      !["latitudResidencia", "longitudResidencia"].includes(field)
+      && isBlank(payload[field])
+    );
     if (invalidFields.length > 0) {
       return res.status(400).json({ msg: "Debes llenar todos los campos" });
+    }
+    const location = validateProfileLocationCoordinates(payload);
+    if (location.error) {
+      return res.status(400).json({ msg: location.error });
     }
 
     const normalizedEmail = email ? email.trim().toLowerCase() : undefined;
@@ -576,6 +602,9 @@ const actualizarPerfil = async (req, res) => {
     if (apellido !== undefined) donante.apellido = apellido;
     if (direccion !== undefined) donante.direccion = direccion;
     if (telefono !== undefined) donante.telefono = telefono;
+    if (ciudad !== undefined) donante.ciudad = ciudad;
+    if (sector !== undefined) donante.sector = sector;
+    Object.assign(donante, location.coordinates);
     donante.perfilCompleto = Boolean(
       (donante.nombre || "").trim() &&
       (donante.apellido || "").trim() &&

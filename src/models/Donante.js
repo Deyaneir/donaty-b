@@ -10,6 +10,8 @@ const donanteSchema = new Schema(
     telefono: { type: String, default: "", trim: true },
     ciudad: { type: String, default: "", trim: true },
     sector: { type: String, default: "", trim: true },
+    latitudResidencia: { type: Number, min: -90, max: 90, default: null },
+    longitudResidencia: { type: Number, min: -180, max: 180, default: null },
     fechaNacimiento: { type: Date, default: null },
     universidad: { type: String, default: "", trim: true },
     carrera: { type: String, default: "", trim: true },

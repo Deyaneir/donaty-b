@@ -351,6 +351,7 @@ test("admin marks a pending campaign donation not collected after campaign closu
   const response = makeResponse();
   await marcarNoRecolectada({
     params: { id: donationId },
+    body: { observaciones: "La donación no llegó al punto asignado." },
     user: { _id: adminId, rol: "admin" },
   }, response);
 
@@ -362,8 +363,20 @@ test("admin marks a pending campaign donation not collected after campaign closu
   assert.equal(donation.historialEstados[0].responsable, adminId);
   assert.equal(
     donation.historialEstados[0].observaciones,
-    "La campaña finalizó y no se registró la recolección."
+    "La donación no llegó al punto asignado."
   );
+});
+
+test("admin cannot save an invalid or overlong no-collected observation", async () => {
+  for (const observaciones of [[], "x".repeat(1001)]) {
+    const response = makeResponse();
+    await marcarNoRecolectada({
+      params: { id: "507f1f77bcf86cd799439031" },
+      body: { observaciones },
+    }, response);
+
+    assert.equal(response.statusCode, 400);
+  }
 });
 
 test("admin cannot mark a donation not collected before its campaign ends", async (t) => {

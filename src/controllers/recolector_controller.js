@@ -3,6 +3,7 @@ import Donante from "../models/Donante.js";
 import Admin from "../models/Admin.js";
 import Recolector from "../models/Recolector.js";
 import { validateMobileRegistrationProfile } from "../utils/mobileRegistrationValidation.js";
+import { validateProfileLocationCoordinates } from "../utils/profileLocationValidation.js";
 import Campana from "../models/Campana.js";
 import {
   sendMailToRecoveryPassword,
@@ -376,7 +377,15 @@ const perfilRecolector = (req, res) => {
 const actualizarPerfilRecolector = async (req, res) => {
   try {
     const { id } = req.params;
-    const { nombre, apellido, direccion, telefono, email } = req.body || {};
+    const {
+      nombre,
+      apellido,
+      direccion,
+      telefono,
+      email,
+      ciudad,
+      sector,
+    } = req.body || {};
     const user = req.user || req.donanteHeader;
     if (
       String(user?.rol || "").toLowerCase() !== "recolector"
@@ -396,16 +405,33 @@ const actualizarPerfilRecolector = async (req, res) => {
         .json({ msg: `No existe el recolector con ID ${id}` });
 
     const payload = req.body || {};
-    const allowedFields = ["nombre", "apellido", "direccion", "telefono", "email"];
+    const allowedFields = [
+      "nombre",
+      "apellido",
+      "direccion",
+      "telefono",
+      "email",
+      "ciudad",
+      "sector",
+      "latitudResidencia",
+      "longitudResidencia",
+    ];
     const providedFields = allowedFields.filter((field) =>
       Object.prototype.hasOwnProperty.call(payload, field)
     );
     if (providedFields.length === 0) {
       return res.status(400).json({ msg: "Debes enviar al menos un campo" });
     }
-    const invalidFields = providedFields.filter((field) => isBlank(payload[field]));
+    const invalidFields = providedFields.filter((field) =>
+      !["latitudResidencia", "longitudResidencia"].includes(field)
+      && isBlank(payload[field])
+    );
     if (invalidFields.length > 0) {
       return res.status(400).json({ msg: "Debes llenar todos los campos" });
+    }
+    const location = validateProfileLocationCoordinates(payload);
+    if (location.error) {
+      return res.status(400).json({ msg: location.error });
     }
 
     const normalizedEmail = email ? email.trim().toLowerCase() : undefined;
@@ -422,6 +448,9 @@ const actualizarPerfilRecolector = async (req, res) => {
     if (apellido !== undefined) recolector.apellido = apellido;
     if (direccion !== undefined) recolector.direccion = direccion;
     if (telefono !== undefined) recolector.telefono = telefono;
+    if (ciudad !== undefined) recolector.ciudad = ciudad;
+    if (sector !== undefined) recolector.sector = sector;
+    Object.assign(recolector, location.coordinates);
     await recolector.save();
 
     res.status(200).json(recolector.toJSON());
