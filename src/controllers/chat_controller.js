@@ -153,6 +153,14 @@ const listConversations = async (req, res) => {
       return {
         id: conversation.room,
         type,
+        ...(type === "admin_recolector"
+          ? {
+              campaignId: conversation.campana ? String(conversation.campana) : null,
+              pointId: conversation.puntoRecoleccion
+                ? String(conversation.puntoRecoleccion)
+                : null,
+            }
+          : {}),
         donacion: donation ? {
           _id: donation._id,
           estado: donation.estado,
@@ -179,7 +187,12 @@ const listConversations = async (req, res) => {
 
 const openAdminCollectorConversation = async (req, res) => {
   try {
-    const result = await ensureAdminCollectorConversation(currentUser(req)._id, req.params.collectorId);
+    const result = await ensureAdminCollectorConversation(
+      currentUser(req)._id,
+      req.params.collectorId,
+      req.body?.campaignId,
+      req.body?.pointId
+    );
     if (!result.ok) return rejectAccess(res, result);
     const participant = result.conversation.participants.find(
       (item) => String(item.userId) === String(currentUser(req)._id)
@@ -187,7 +200,10 @@ const openAdminCollectorConversation = async (req, res) => {
     return res.status(200).json({
       conversacion: {
         id: result.room,
+        roomId: result.room,
         type: "admin_recolector",
+        campaignId: String(result.campaign._id),
+        pointId: String(result.point._id),
         contacto: result.collector,
         ultimoMensaje: await ChatMessage.findOne({ room: result.room }).sort({ createdAt: -1 }).lean(),
         noLeidos: await ChatMessage.countDocuments({

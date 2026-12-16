@@ -41,3 +41,33 @@ test("direct admin-collector room ids have a stable parseable format", () => {
   });
   assert.equal(parseAdminCollectorRoom("donation-room"), null);
 });
+
+test("direct admin-collector rooms are isolated by campaign and point", () => {
+  const firstRoom = adminCollectorRoom(
+    "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccccccc",
+    "dddddddddddddddddddddddd"
+  );
+  const sameContextRoom = adminCollectorRoom(
+    "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccccccc",
+    "dddddddddddddddddddddddd"
+  );
+  const anotherPointRoom = adminCollectorRoom(
+    "aaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccccccc",
+    "eeeeeeeeeeeeeeeeeeeeeeee"
+  );
+
+  assert.equal(firstRoom, sameContextRoom);
+  assert.notEqual(firstRoom, anotherPointRoom);
+  assert.deepEqual(parseAdminCollectorRoom(firstRoom), {
+    adminId: "aaaaaaaaaaaaaaaaaaaaaaaa",
+    collectorId: "bbbbbbbbbbbbbbbbbbbbbbbb",
+    campaignId: "cccccccccccccccccccccccc",
+    pointId: "dddddddddddddddddddddddd",
+  });
+});

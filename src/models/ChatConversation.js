@@ -15,6 +15,7 @@ const chatConversationSchema = new Schema(
     type: { type: String, enum: ["donation", "admin_recolector"], required: true, index: true },
     donacion: { type: Schema.Types.ObjectId, ref: "Donacion", default: null, index: true },
     campana: { type: Schema.Types.ObjectId, ref: "Campana", default: null },
+    puntoRecoleccion: { type: Schema.Types.ObjectId, default: null },
     participants: { type: [participantSchema], default: [] },
   },
   { timestamps: true, collection: "chat_conversations" }

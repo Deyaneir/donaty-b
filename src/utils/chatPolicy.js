@@ -24,12 +24,27 @@ const getDonationRoomAccess = (user, donation, mode = "read") => {
   return { ok: true, donation };
 };
 
-const adminCollectorRoom = (adminId, collectorId) =>
-  `admin:${adminId}:recolector:${collectorId}`;
+const adminCollectorRoom = (adminId, collectorId, campaignId, pointId) =>
+  campaignId && pointId
+    ? `admin:${adminId}:recolector:${collectorId}:campana:${campaignId}:punto:${pointId}`
+    : `admin:${adminId}:recolector:${collectorId}`;
 
 const parseAdminCollectorRoom = (room) => {
-  const match = /^admin:([a-f\d]{24}):recolector:([a-f\d]{24})$/i.exec(String(room || ""));
-  return match ? { adminId: match[1], collectorId: match[2] } : null;
+  const value = String(room || "");
+  const contextualMatch =
+    /^admin:([a-f\d]{24}):recolector:([a-f\d]{24}):campana:([a-f\d]{24}):punto:([a-f\d]{24})$/i.exec(value);
+  if (contextualMatch) {
+    return {
+      adminId: contextualMatch[1],
+      collectorId: contextualMatch[2],
+      campaignId: contextualMatch[3],
+      pointId: contextualMatch[4],
+    };
+  }
+  const legacyMatch = /^admin:([a-f\d]{24}):recolector:([a-f\d]{24})$/i.exec(value);
+  return legacyMatch
+    ? { adminId: legacyMatch[1], collectorId: legacyMatch[2] }
+    : null;
 };
 
 export {

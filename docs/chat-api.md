@@ -15,7 +15,7 @@ Devuelve solo los hilos permitidos al usuario actual:
 ```json
 {
   "items": [{
-    "id": "donationId o admin:<adminId>:recolector:<collectorId>",
+    "id": "donationId o admin:<adminId>:recolector:<collectorId>:campana:<campaignId>:punto:<pointId>",
     "type": "donation",
     "donacion": {
       "_id": "donationId",
@@ -31,6 +31,8 @@ Devuelve solo los hilos permitidos al usuario actual:
   }]
 }
 ```
+
+  En elementos con `type: "admin_recolector"`, `id` contiene el `roomId` y también se devuelven `campaignId` y `pointId`.
 
 ## Chat donación
 
@@ -69,7 +71,35 @@ Solo un administrador puede abrirlo:
 
 `POST /api/chat/direct/{collectorId}`
 
-Devuelve `conversacion` con `id`, `type: "admin_recolector"`, contacto, último mensaje y `noLeidos`. La sala tiene la forma `admin:{adminId}:recolector:{collectorId}`. Se usa el mismo `GET /api/chat/{roomId}`, `POST /api/chat/{roomId}/messages` y los eventos Socket.IO.
+El cuerpo debe identificar la campaña y el punto desde donde se inicia el chat:
+
+```json
+{
+  "campaignId": "campaignId",
+  "pointId": "pointId"
+}
+```
+
+El recolector debe estar asignado al punto indicado. La identidad de la conversación se compone de `adminId + collectorId + campaignId + pointId`: repetir la solicitud con la misma combinación devuelve el mismo `roomId` y conserva sus mensajes; cambiar campaña o punto crea una conversación aislada con un historial nuevo. Una conversación ya abierta sigue mostrando el contexto en `GET /api/chat/conversations`.
+
+Respuesta `200`:
+
+```json
+{
+  "conversacion": {
+    "id": "admin:<adminId>:recolector:<collectorId>:campana:<campaignId>:punto:<pointId>",
+    "roomId": "admin:<adminId>:recolector:<collectorId>:campana:<campaignId>:punto:<pointId>",
+    "type": "admin_recolector",
+    "campaignId": "campaignId",
+    "pointId": "pointId",
+    "contacto": { "_id": "collectorId", "nombre": "Nombre", "apellido": "Apellido" },
+    "ultimoMensaje": null,
+    "noLeidos": 0
+  }
+}
+```
+
+La app debe abrir y usar el `roomId` devuelto en `GET /api/chat/{roomId}`, `POST /api/chat/{roomId}/messages` y los eventos Socket.IO.
 
 ## Socket.IO y autorización
 
