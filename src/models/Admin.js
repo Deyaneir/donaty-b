@@ -8,6 +8,8 @@ const adminSchema = new Schema(
     apellido: { type: String, required: true, trim: true },
     direccion: { type: String, default: "", trim: true },
     telefono: { type: String, default: "", trim: true },
+    universidad: { type: String, default: "", trim: true },
+    fechaNacimiento: { type: Date, default: null },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, select: false },
     rol: { type: String, enum: ["admin"], default: "admin", lowercase: true, trim: true },

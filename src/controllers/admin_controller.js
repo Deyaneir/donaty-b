@@ -29,6 +29,16 @@ const parseBoolean = (value) => {
 const isValidToken = (token = "") =>
   typeof token === "string" && token.trim().length === 32;
 
+const isValidBirthDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime())
+    && parsed.toISOString().slice(0, 10) === value
+    && parsed <= new Date();
+};
+
 const bootstrapAdmin = async (req, res) => {
   try {
     const expectedSecret = process.env.ADMIN_SEED_SECRET;
@@ -449,7 +459,15 @@ const obtenerUsuario = async (req, res) => {
 const actualizarPerfilAdmin = async (req, res) => {
   try {
     const { id } = req.params;
-    const { nombre, apellido, direccion, telefono, email } = req.body || {};
+    const {
+      nombre,
+      apellido,
+      direccion,
+      telefono,
+      email,
+      universidad,
+      fechaNacimiento,
+    } = req.body || {};
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ msg: `ID inválido: ${id}` });
     }
@@ -462,16 +480,36 @@ const actualizarPerfilAdmin = async (req, res) => {
     }
 
     const payload = req.body || {};
-    const allowedFields = ["nombre", "apellido", "direccion", "telefono", "email"];
+    const allowedFields = [
+      "nombre",
+      "apellido",
+      "direccion",
+      "telefono",
+      "email",
+      "universidad",
+      "fechaNacimiento",
+    ];
     const providedFields = allowedFields.filter((field) =>
       Object.prototype.hasOwnProperty.call(payload, field)
     );
     if (providedFields.length === 0) {
       return res.status(400).json({ msg: "Debes enviar al menos un campo" });
     }
-    const invalidFields = providedFields.filter((field) => isBlank(payload[field]));
+    const invalidFields = providedFields.filter((field) => {
+      if (field === "universidad") return typeof payload[field] !== "string";
+      if (field === "fechaNacimiento") {
+        return payload[field] !== null
+          && payload[field] !== ""
+          && !isValidBirthDate(payload[field]);
+      }
+      return isBlank(payload[field]);
+    });
     if (invalidFields.length > 0) {
-      return res.status(400).json({ msg: "Debes llenar todos los campos" });
+      return res.status(400).json({
+        msg: invalidFields.includes("fechaNacimiento")
+          ? "La fecha de nacimiento debe tener formato YYYY-MM-DD y ser válida"
+          : "Debes enviar valores válidos para los campos del perfil",
+      });
     }
 
     const normalizedEmail = email ? email.trim().toLowerCase() : undefined;
@@ -498,6 +536,12 @@ const actualizarPerfilAdmin = async (req, res) => {
     if (apellido !== undefined) admin.apellido = apellido;
     if (direccion !== undefined) admin.direccion = direccion;
     if (telefono !== undefined) admin.telefono = telefono;
+    if (universidad !== undefined) admin.universidad = universidad.trim();
+    if (fechaNacimiento !== undefined) {
+      admin.fechaNacimiento = fechaNacimiento
+        ? new Date(`${fechaNacimiento}T00:00:00.000Z`)
+        : null;
+    }
     await admin.save();
 
     const adminActualizado = admin.toObject();
@@ -615,6 +659,10 @@ const actualizarStatusRecolector = async (req, res) => {
 const perfilAdmin = (req, res) => {
   const { token, confirmEmail, createdAt, updatedAt, __v, ...datosPerfil } =
     req.user.toJSON();
+  datosPerfil.universidad = datosPerfil.universidad ?? "";
+  datosPerfil.fechaNacimiento = datosPerfil.fechaNacimiento
+    ? new Date(datosPerfil.fechaNacimiento).toISOString().slice(0, 10)
+    : null;
   res.status(200).json(datosPerfil);
 };
 
